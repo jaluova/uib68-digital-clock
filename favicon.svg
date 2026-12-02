@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- UIB-68 阳极蓝底板 -->
+  <rect x="3" y="3" width="58" height="58" rx="11" fill="#223f72" stroke="#162b50" stroke-width="2" />
+  <rect x="6.5" y="6.5" width="51" height="51" rx="8" fill="none" stroke="#ccb57c" stroke-opacity="0.34" stroke-width="1" />
+
+  <!-- 上下两排面包板孔位细节 -->
+  <g fill="#dfd8c8" opacity="0.78">
+    <rect x="14.5" y="10" width="2.6" height="2.6" rx="0.6" />
+    <rect x="22.6" y="10" width="2.6" height="2.6" rx="0.6" />
+    <rect x="30.7" y="10" width="2.6" height="2.6" rx="0.6" />
+    <rect x="38.8" y="10" width="2.6" height="2.6" rx="0.6" />
+    <rect x="46.9" y="10" width="2.6" height="2.6" rx="0.6" />
+    <rect x="14.5" y="51.4" width="2.6" height="2.6" rx="0.6" />
+    <rect x="22.6" y="51.4" width="2.6" height="2.6" rx="0.6" />
+    <rect x="30.7" y="51.4" width="2.6" height="2.6" rx="0.6" />
+    <rect x="38.8" y="51.4" width="2.6" height="2.6" rx="0.6" />
+    <rect x="46.9" y="51.4" width="2.6" height="2.6" rx="0.6" />
+  </g>
+
+  <!-- 深炭黑七段数码管窗口 -->
+  <rect x="10" y="16" width="44" height="32" rx="4" fill="#15181d" stroke="#0d1117" stroke-width="1.2" />
+
+  <!-- 未点亮底段（微弱实体质感） -->
+  <g fill="#2b2325">
+    <!-- 左位 2 的未亮段 f, c -->
+    <rect x="16" y="23.2" width="3.4" height="7.8" rx="1.1" />
+    <rect x="25.6" y="33" width="3.4" height="7.8" rx="1.1" />
+    <!-- 右位 4 的未亮段 a, e, d -->
+    <rect x="37.2" y="21" width="8.6" height="3.4" rx="1.1" />
+    <rect x="35" y="33" width="3.4" height="7.8" rx="1.1" />
+    <rect x="37.2" y="39.6" width="8.6" height="3.4" rx="1.1" />
+  </g>
+
+  <!-- 点亮的红光七段数码 "24" -->
+  <g fill="#ef5343">
+    <!-- 数字 2: a, b, g, e, d -->
+    <rect x="18.2" y="21" width="8.6" height="3.4" rx="1.1" />
+    <rect x="25.6" y="23.2" width="3.4" height="7.8" rx="1.1" />
+    <rect x="18.2" y="30.3" width="8.6" height="3.4" rx="1.1" />
+    <rect x="16" y="33" width="3.4" height="7.8" rx="1.1" />
+    <rect x="18.2" y="39.6" width="8.6" height="3.4" rx="1.1" />
+    <!-- 数字 4: f, g, b, c -->
+    <rect x="35" y="23.2" width="3.4" height="7.8" rx="1.1" />
+    <rect x="37.2" y="30.3" width="8.6" height="3.4" rx="1.1" />
+    <rect x="44.6" y="23.2" width="3.4" height="7.8" rx="1.1" />
+    <rect x="44.6" y="33" width="3.4" height="7.8" rx="1.1" />
+  </g>
+</svg>

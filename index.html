@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>UIB-68 数字电子钟 · 双面包板仿真</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=2" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部主控工具栏 -->
+    <header class="topbar">
+      <div class="topbar-brand">
+        <img class="brand-logo" src="./favicon.svg?v=2" alt="" width="28" height="28" />
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1>UIB-68 数字电子钟</h1>
+            <span class="brand-tag">24H</span>
+          </div>
+          <p>双面包板 14 芯基础版 · AGPL-3.0</p>
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <div class="mode-switch" role="group" aria-label="搭建模式">
+          <button type="button" id="btn-mode-guide" class="mode-btn active">分步搭建</button>
+          <button type="button" id="btn-mode-free" class="mode-btn">自由模式</button>
+        </div>
+
+        <div id="clock-readout" class="clock-readout" aria-label="电子钟实时走时读数">
+          <span class="clock-digits">
+            <span id="readout-hh">--</span><span class="clock-colon">:</span><span id="readout-mm">--</span><span class="clock-colon">:</span><span id="readout-ss">--</span>
+          </span>
+          <span class="clock-indicators">
+            <span class="ind-item" title="LM555 1Hz 秒脉冲闪烁指示">
+              <span id="panel-led-indicator" class="led-dot"></span>
+              <span class="ind-lbl">1Hz</span>
+            </span>
+          </span>
+        </div>
+
+        <span id="badge-status" class="status-badge status-warn">初始化中</span>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" id="btn-open-about" class="tool-btn tool-btn-notice" title="打开使用公告、GitHub 仓库指引与自愿赞赏">公告</button>
+        <button type="button" id="btn-probe-tool" class="tool-btn" title="悬停测量任意插孔高/低/悬空电平">逻辑笔</button>
+        <button type="button" id="btn-undo" class="tool-btn" disabled title="撤销上一步连线或拆装 (Ctrl+Z)">撤销</button>
+        <button type="button" id="btn-lock-wiring" class="tool-btn js-lock-wiring" title="解锁后可在面包板上自由插拔导线">改线已锁</button>
+        <button type="button" id="btn-power" class="power-btn is-on" title="切换 +5V 实验室总电源">电源 ON</button>
+        <button type="button" id="btn-debug-drawer" class="tool-btn tool-btn-accent js-debug-toggle" title="打开/收起右侧示波器、网表、步骤与引脚面板">实验面板</button>
+      </div>
+    </header>
+
+    <!-- 全屏交互面包板画布区 -->
+    <main id="board-stage-wrap" class="board-stage-wrap">
+      <!-- 动态对齐标尺 -->
+      <div id="stage-rulers" class="stage-rulers is-hidden" aria-hidden="true">
+        <div id="ruler-top" class="ruler-top"></div>
+        <div id="ruler-left" class="ruler-left"></div>
+      </div>
+
+      <!-- 核心 SVG 双半区面包板 -->
+      <svg id="board-svg" class="board-svg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"></svg>
+
+      <!-- 顶部轻量化提示条（悬停孔位/元件或开逻辑笔时浮现） -->
+      <div id="hover-info" class="hover-chip is-idle" aria-live="polite"></div>
+      <div id="wire-tool-hint" class="wire-tool-hint" hidden></div>
+      <div id="action-toast" class="action-toast" role="status" aria-live="polite"></div>
+      <div id="logic-probe-tip" class="logic-probe-tip" hidden></div>
+
+      <!-- 左下角悬浮步骤卡（分步搭建模式下显示） -->
+      <section id="canvas-step-hud" class="canvas-step-hud" aria-label="当前搭建步骤">
+        <div class="hud-head">
+          <div class="hud-badges">
+            <span id="hud-badge" class="hud-step-badge">第 30 / 30 步</span>
+            <span id="hud-step-meta" class="hud-step-meta"></span>
+          </div>
+          <button type="button" id="hud-collapse" class="hud-collapse-btn" aria-controls="hud-body" aria-expanded="true">收起步骤</button>
+        </div>
+        <div id="hud-body" class="hud-body">
+          <h2 id="hud-title" class="hud-title">加载中...</h2>
+          <p id="hud-desc" class="hud-desc"></p>
+          <div class="hud-actions">
+            <button type="button" id="hud-prev" class="hud-btn">上一步</button>
+            <button type="button" id="hud-apply" class="hud-btn hud-btn-primary">装入本步</button>
+            <button type="button" id="hud-next" class="hud-btn">下一步</button>
+            <span class="hud-sep"></span>
+            <button type="button" id="hud-all" class="hud-btn">一键装入</button>
+            <button type="button" id="hud-reset-step" class="hud-btn hud-btn-ghost">从第1步搭</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 右下角视角与缩放控制坞 -->
+      <div class="stage-dock-right" aria-label="画布视角与缩放控制">
+        <div id="zoom-more-pop" class="zoom-more-pop" hidden>
+          <div class="zoom-pop-title">模块局部特写</div>
+          <div class="zoom-pop-grid">
+            <button type="button" class="zoom-btn" data-zoom="555">LM555 秒源</button>
+            <button type="button" class="zoom-btn" data-zoom="sec">秒 Mod-60</button>
+            <button type="button" class="zoom-btn" data-zoom="min">分 Mod-60</button>
+            <button type="button" class="zoom-btn" data-zoom="disp">分显示/4511</button>
+            <button type="button" class="zoom-btn" data-zoom="hour-cnt">时 Mod-24</button>
+            <button type="button" class="zoom-btn" data-zoom="hour-disp">时显示/4511</button>
+          </div>
+        </div>
+
+        <div class="zoom-dock-bar">
+          <div class="zoom-presets">
+            <button type="button" class="zoom-btn active" data-zoom="wide">全板</button>
+            <button type="button" class="zoom-btn" data-zoom="left">左板</button>
+            <button type="button" class="zoom-btn" data-zoom="right">右板</button>
+            <button type="button" class="zoom-btn" data-zoom="bridge">跨桥</button>
+            <button type="button" id="btn-more-zoom" class="zoom-more-btn" aria-expanded="false">局部 ▾</button>
+          </div>
+
+          <div class="zoom-stepper">
+            <button type="button" id="btn-zoom-out" class="zoom-step-btn" title="缩小">−</button>
+            <span id="zoom-label" class="zoom-label">100%</span>
+            <button type="button" id="btn-zoom-in" class="zoom-step-btn" title="放大">+</button>
+            <button type="button" id="btn-zoom-fit" class="zoom-step-btn zoom-fit-btn" title="适配整板视野">适配</button>
+            <button type="button" id="btn-rulers-toggle" class="zoom-step-btn zoom-ruler-btn" title="显示/隐藏列号行标标尺">标尺</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右侧可收起检查与控制抽屉 -->
+      <aside id="debug-drawer" class="debug-drawer" aria-label="实验调试与验收抽屉">
+      <div class="drawer-header">
+        <div class="drawer-tabs" role="tablist">
+          <button type="button" class="drawer-tab active" data-tab="scope" role="tab">示波·时钟</button>
+          <button type="button" class="drawer-tab" data-tab="diag" role="tab">网表诊断</button>
+          <button type="button" class="drawer-tab" data-tab="guide" role="tab">分步搭建</button>
+          <button type="button" class="drawer-tab" data-tab="pinout" role="tab">芯片引脚</button>
+        </div>
+        <button type="button" id="btn-drawer-close" class="drawer-close-btn" title="收起面板">✕</button>
+      </div>
+
+      <div class="drawer-body">
+        <!-- Tab 1: 示波器 & 24H 快捷测验 -->
+        <section class="drawer-pane active" data-pane="scope">
+          <div class="scope-toolbar">
+            <div class="scope-mode-switch">
+              <button type="button" id="btn-scope-logic" class="scope-mode-btn active" data-scope-mode="logic">5通道逻辑仪</button>
+              <button type="button" id="btn-scope-analog" class="scope-mode-btn" data-scope-mode="analog">555 充放电</button>
+            </div>
+            <div class="scope-run-controls">
+              <select id="scope-speed" class="ctrl-select" title="仿真走时倍速">
+                <option value="1">1x 实时</option>
+                <option value="2">2x</option>
+                <option value="10">10x</option>
+                <option value="60">60x (1分/秒)</option>
+                <option value="300">300x</option>
+                <option value="600">600x (10分/秒)</option>
+              </select>
+              <button type="button" id="btn-pulse-once" class="btn-mini">+1s</button>
+              <button type="button" id="btn-reset-counters" class="btn-mini">清零</button>
+            </div>
+          </div>
+
+          <div class="scope-canvas-wrap">
+            <canvas id="scope-canvas" class="scope-canvas"></canvas>
+          </div>
+          <div id="scope-meta" class="scope-meta"></div>
+
+          <div id="scope-clock-card" class="clock-match-card">
+            <div class="match-card-head">
+              <h3>进位与跨日快捷跳转</h3>
+            </div>
+            <p class="match-card-desc">
+              跳到关键进位前 4 秒，配合上方波形看 <code>09→10</code> 和 <code>23:59→00:00</code>。
+            </p>
+            <div class="quick-jump-row">
+              <button type="button" id="btn-jump-carry" class="btn-mini btn-accent">09:59:56 进位</button>
+              <button type="button" id="btn-jump-midnight" class="btn-mini btn-accent">23:59:56 跨日</button>
+              <button type="button" id="btn-jump-zero" class="btn-mini">00:00:00 归零</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tab 2: 实时网表与级联诊断 -->
+        <section class="drawer-pane" data-pane="diag">
+          <div id="diag-summary" class="diag-summary"></div>
+          <div id="diag-checks" class="diag-checks"></div>
+          <div id="diag-theory" class="diag-theory"></div>
+        </section>
+
+        <!-- Tab 3: 7大板块 30步搭建指南 & 验收 -->
+        <section class="drawer-pane" data-pane="guide">
+          <div id="guide-module-pills" class="module-pills"></div>
+          <div id="guide-steps-strip" class="steps-strip"></div>
+
+          <div id="guide-verify-box" class="verify-box">
+            <div class="verify-head-bar">
+              <span>板块逐级通关验收</span>
+              <button type="button" id="btn-verify-module" class="btn-mini btn-accent">检验当前板块</button>
+            </div>
+            <div id="guide-verify-result" class="guide-verify-result"></div>
+          </div>
+
+          <div id="guide-observe-card" class="observe-card"></div>
+          <div id="guide-step-detail" class="step-detail-card"></div>
+
+          <div class="guide-footer-actions">
+            <button type="button" id="btn-step-prev" class="btn-mini">上一步</button>
+            <button type="button" id="btn-step-apply" class="btn-mini btn-accent">装入本步</button>
+            <button type="button" id="btn-step-next" class="btn-mini">下一步</button>
+            <button type="button" id="btn-install-all" class="btn-mini">一键装入</button>
+            <button type="button" id="btn-reset-all" class="btn-mini btn-danger-ghost">清空重置</button>
+          </div>
+        </section>
+
+        <!-- Tab 4: 14芯实时引脚图与电压探测 -->
+        <section class="drawer-pane" data-pane="pinout">
+          <div class="pinout-toolbar">
+            <select id="pinout-chip-select" class="ctrl-select"></select>
+            <button type="button" id="pinout-focus-btn" class="btn-mini btn-accent">板面定位</button>
+          </div>
+          <div id="pinout-widget" class="pinout-widget"></div>
+        </section>
+      </div>
+    </aside>
+    </main>
+  </div>
+
+  <div id="about-modal" class="about-modal" hidden role="dialog" aria-modal="true" aria-labelledby="about-modal-title">
+    <div class="about-modal-backdrop" data-about-close></div>
+    <div class="about-modal-card">
+      <div class="about-modal-head">
+        <h3 id="about-modal-title">写在前面</h3>
+        <button type="button" id="btn-close-about" class="drawer-close-btn" title="关闭">✕</button>
+      </div>
+      <div id="about-modal-body" class="about-modal-body"></div>
+      <div class="about-modal-foot">
+        <label class="about-dismiss-check">
+          <input type="checkbox" id="about-dont-show" />
+          <span id="about-dont-show-label">下次不再弹出</span>
+        </label>
+        <button type="button" id="btn-confirm-about" class="about-confirm-btn">开始用</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 视口平移/滚轮缩放/双指捏合缩放/双板对齐标尺控制器 -->
+  <script>
+    (function () {
+      const BASE_W = 2446;
+      const BASE_H = 1682;
+      const MIN_ZOOM = 0.45;
+      const MAX_ZOOM = 12.0;
+
+      const wrap = document.getElementById('board-stage-wrap');
+      const svg = document.getElementById('board-svg');
+      const zoomLabel = document.getElementById('zoom-label');
+      const btnZoomIn = document.getElementById('btn-zoom-in');
+      const btnZoomOut = document.getElementById('btn-zoom-out');
+      const btnZoomFit = document.getElementById('btn-zoom-fit');
+      const btnMoreZoom = document.getElementById('btn-more-zoom');
+      const zoomMorePop = document.getElementById('zoom-more-pop');
+      const btnRulersToggle = document.getElementById('btn-rulers-toggle');
+      const stageRulers = document.getElementById('stage-rulers');
+      const rulerTop = document.getElementById('ruler-top');
+      const rulerLeft = document.getElementById('ruler-left');
+
+      if (!wrap || !svg) return;
+
+      const LEFT_START_X = 62;
+      const RIGHT_START_X = 1254;
+      const PITCH = 18;
+      const RULER_ROWS = [
+        { label: 'R1', y: 518 },
+        { label: 'T-A', y: 600 },
+        { label: 'T-E', y: 672 },
+        { label: 'T-F', y: 730 },
+        { label: 'T-J', y: 802 },
+        { label: 'R2', y: 864 },
+        { label: 'M-A', y: 946 },
+        { label: 'M-E', y: 1018 },
+        { label: 'M-F', y: 1076 },
+        { label: 'M-J', y: 1148 },
+        { label: 'R3', y: 1210 },
+        { label: 'B-A', y: 1292 },
+        { label: 'B-E', y: 1364 },
+        { label: 'B-F', y: 1422 },
+        { label: 'B-J', y: 1494 },
+        { label: 'R4', y: 1556 },
+      ];
+
+      function parseVB() {
+        const raw = svg.getAttribute('viewBox');
+        if (!raw) return { x: 0, y: 0, w: BASE_W, h: BASE_H };
+        const p = raw.trim().split(/\s+/).map(Number);
+        if (p.length !== 4 || p.some((n) => !Number.isFinite(n))) {
+          return { x: 0, y: 0, w: BASE_W, h: BASE_H };
+        }
+        return { x: p[0], y: p[1], w: p[2], h: p[3] };
+      }
+
+      function getFitScale(rect) {
+        if (!rect || !rect.width || !rect.height) return 1;
+        return Math.min(rect.width / BASE_W, rect.height / BASE_H);
+      }
+
+      function getProjection(rect = svg.getBoundingClientRect()) {
+        const vb = parseVB();
+        if (!rect.width || !rect.height) return null;
+        const scale = Math.min(rect.width / vb.w, rect.height / vb.h);
+        const drawnW = vb.w * scale;
+        const drawnH = vb.h * scale;
+        const ox = (rect.width - drawnW) / 2;
+        const oy = (rect.height - drawnH) / 2;
+        return { rect, vb, scale, ox, oy, fitScale: getFitScale(rect) };
+      }
+
+      function applyVB(vb) {
+        const rect = svg.getBoundingClientRect();
+        let w = vb.w;
+        let h = vb.h;
+        if (rect.width > 0 && rect.height > 0) {
+          const fitScale = getFitScale(rect);
+          const curScale = Math.min(rect.width / Math.max(1, w), rect.height / Math.max(1, h));
+          const clampedScale = Math.max(fitScale * MIN_ZOOM, Math.min(fitScale * MAX_ZOOM, curScale));
+          if (clampedScale !== curScale) {
+            const factor = curScale / clampedScale;
+            w *= factor;
+            h *= factor;
+          }
+        } else {
+          const minW = BASE_W / MAX_ZOOM;
+          const maxW = BASE_W / MIN_ZOOM;
+          const ratio = h > 0 && w > 0 ? h / w : BASE_H / BASE_W;
+          w = Math.max(minW, Math.min(maxW, w));
+          h = w * ratio;
+        }
+        const mW = Math.min(BASE_W, w) * 0.32;
+        const mH = Math.min(BASE_H, h) * 0.32;
+        const x = Math.max(mW - w, Math.min(BASE_W - mW, vb.x));
+        const y = Math.max(mH - h, Math.min(BASE_H - mH, vb.y));
+        const viewBox = `${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}`;
+        const detail = w < BASE_W * 0.82 ? 'hi' : 'lo';
+        if (svg.getAttribute('data-zoom-detail') !== detail) svg.setAttribute('data-zoom-detail', detail);
+        if (svg.getAttribute('viewBox') === viewBox) return;
+        svg.setAttribute('viewBox', viewBox);
+        // Independent preset and animation changes are handled by the observer.
+        obs.takeRecords();
+        syncRulers(rect);
+      }
+
+      function syncRulers(stageRect) {
+        const proj = getProjection(stageRect);
+        if (zoomLabel) {
+          const ratio = proj ? proj.scale / proj.fitScale : BASE_W / parseVB().w;
+          const label = `${Math.round(ratio * 100)}%`;
+          if (zoomLabel.textContent !== label) zoomLabel.textContent = label;
+        }
+        if (!stageRulers || stageRulers.classList.contains('is-hidden')) return;
+        if (!proj) return;
+
+        const { rect, vb, scale, ox, oy } = proj;
+        const toSX = (wx) => ox + (wx - vb.x) * scale;
+        const toSY = (wy) => oy + (wy - vb.y) * scale;
+
+        const pxPerCol = PITCH * scale;
+        const step = pxPerCol >= 26 ? 1 : pxPerCol >= 12 ? 2 : 5;
+
+        let topHtml = '';
+        const emitHalfCols = (baseX, prefix) => {
+          for (let col = 1; col <= 64; col += 1) {
+            if (col !== 1 && col !== 64 && col % step !== 0) continue;
+            const sx = toSX(baseX + (col - 1) * PITCH);
+            if (sx < 26 || sx > rect.width - 8) continue;
+            topHtml += `<span class="r-tick-x" style="left:${sx.toFixed(1)}px">${prefix}${col}</span>`;
+          }
+        };
+        emitHalfCols(LEFT_START_X, 'L');
+        emitHalfCols(RIGHT_START_X, 'R');
+        if (rulerTop) rulerTop.innerHTML = topHtml;
+
+        let leftHtml = '';
+        for (const r of RULER_ROWS) {
+          const sy = toSY(r.y);
+          if (sy < 24 || sy > rect.height - 8) continue;
+          leftHtml += `<span class="r-tick-y" style="top:${sy.toFixed(1)}px">${r.label}</span>`;
+        }
+        if (rulerLeft) rulerLeft.innerHTML = leftHtml;
+      }
+
+      function zoomAt(factor, clientX, clientY) {
+        window.__app?.boardView?.cancelViewTransition();
+        const proj = getProjection();
+        if (!proj) return;
+        const { rect, vb, scale, ox, oy, fitScale } = proj;
+        const px = (clientX ?? rect.left + rect.width / 2) - rect.left;
+        const py = (clientY ?? rect.top + rect.height / 2) - rect.top;
+        const wx = vb.x + (px - ox) / scale;
+        const wy = vb.y + (py - oy) / scale;
+
+        const nextScale = Math.max(
+          fitScale * MIN_ZOOM,
+          Math.min(fitScale * MAX_ZOOM, scale / factor)
+        );
+        const nextW = rect.width / nextScale;
+        const nextH = rect.height / nextScale;
+
+        applyVB({
+          x: wx - px / nextScale,
+          y: wy - py / nextScale,
+          w: nextW,
+          h: nextH,
+        });
+      }
+
+      function resetToFit() {
+        const wideBtn = document.querySelector('.zoom-btn[data-zoom="wide"]');
+        if (wideBtn) {
+          wideBtn.click();
+        } else {
+          applyVB({ x: 0, y: 0, w: BASE_W, h: BASE_H });
+        }
+      }
+
+      // 滚轮缩放
+      svg.addEventListener(
+        'wheel',
+        (ev) => {
+          ev.preventDefault();
+          const factor = ev.deltaY < 0 ? 0.86 : 1.16;
+          zoomAt(factor, ev.clientX, ev.clientY);
+        },
+        { passive: false }
+      );
+
+      // 阻止 Safari 原生双指手势接管画布缩放
+      svg.addEventListener('gesturestart', (ev) => ev.preventDefault(), { passive: false });
+      svg.addEventListener('gesturechange', (ev) => ev.preventDefault(), { passive: false });
+
+      // 单指/鼠标拖拽平移 + 双指捏合缩放（>5px 判定为手势，不影响孔位点按）
+      const activePointers = new Map();
+      let dragState = null;
+      let pinchState = null;
+      let gestureMoved = false;
+      let suppressBoardClick = false;
+
+      function beginSingleDrag(pointerId, pt) {
+        const proj = getProjection();
+        if (!proj) return;
+        dragState = {
+          id: pointerId,
+          startX: pt.x,
+          startY: pt.y,
+          vb: proj.vb,
+          scale: proj.scale,
+          moved: false,
+        };
+        pinchState = null;
+      }
+
+      function beginPinch() {
+        if (activePointers.size < 2) return;
+        const pts = Array.from(activePointers.values());
+        const p1 = pts[0];
+        const p2 = pts[1];
+        const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        const proj = getProjection();
+        if (!proj || dist < 4) return;
+
+        window.__app?.boardView?.cancelViewTransition();
+        const midX = (p1.x + p2.x) / 2;
+        const midY = (p1.y + p2.y) / 2;
+        const { rect, vb, scale, ox, oy, fitScale } = proj;
+        const px = midX - rect.left;
+        const py = midY - rect.top;
+        pinchState = {
+          startDist: dist,
+          startScale: scale,
+          fitScale,
+          rect,
+          anchorWorldX: vb.x + (px - ox) / scale,
+          anchorWorldY: vb.y + (py - oy) / scale,
+        };
+        dragState = null;
+        gestureMoved = true;
+        wrap.classList.add('is-panning');
+      }
+
+      svg.addEventListener('pointerdown', (ev) => {
+        if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+        if (activePointers.size >= 2) return;
+        const pt = { x: ev.clientX, y: ev.clientY };
+        activePointers.set(ev.pointerId, pt);
+        if (activePointers.size === 1) {
+          gestureMoved = false;
+          suppressBoardClick = false;
+          beginSingleDrag(ev.pointerId, pt);
+        } else {
+          dragState = null;
+          gestureMoved = true;
+          beginPinch();
+        }
+      });
+
+      window.addEventListener('pointermove', (ev) => {
+        if (!activePointers.has(ev.pointerId)) return;
+        activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+
+        if (activePointers.size === 2) {
+          if (!pinchState) {
+            beginPinch();
+            return;
+          }
+          const pts = Array.from(activePointers.values());
+          const p1 = pts[0];
+          const p2 = pts[1];
+          const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+          if (dist < 4) return;
+          const midX = (p1.x + p2.x) / 2;
+          const midY = (p1.y + p2.y) / 2;
+          const { rect, fitScale, startScale, startDist, anchorWorldX, anchorWorldY } = pinchState;
+          const nextScale = Math.max(
+            fitScale * MIN_ZOOM,
+            Math.min(fitScale * MAX_ZOOM, startScale * (dist / startDist))
+          );
+          const nextW = rect.width / nextScale;
+          const nextH = rect.height / nextScale;
+          const px = midX - rect.left;
+          const py = midY - rect.top;
+          applyVB({
+            x: anchorWorldX - px / nextScale,
+            y: anchorWorldY - py / nextScale,
+            w: nextW,
+            h: nextH,
+          });
+          return;
+        }
+
+        if (!dragState || ev.pointerId !== dragState.id) return;
+        const dx = ev.clientX - dragState.startX;
+        const dy = ev.clientY - dragState.startY;
+        if (!dragState.moved && Math.hypot(dx, dy) > 5) {
+          dragState.moved = true;
+          gestureMoved = true;
+          window.__app?.boardView?.cancelViewTransition();
+          wrap.classList.add('is-panning');
+        }
+        if (dragState.moved) {
+          applyVB({
+            x: dragState.vb.x - dx / dragState.scale,
+            y: dragState.vb.y - dy / dragState.scale,
+            w: dragState.vb.w,
+            h: dragState.vb.h,
+          });
+        }
+      });
+
+      function endPointer(ev) {
+        if (!activePointers.has(ev.pointerId)) return;
+        activePointers.delete(ev.pointerId);
+
+        if (activePointers.size === 1) {
+          const [[remId, remPt]] = activePointers.entries();
+          beginSingleDrag(remId, remPt);
+          if (gestureMoved && dragState) {
+            dragState.moved = true;
+          }
+          return;
+        }
+
+        if (activePointers.size === 0) {
+          suppressBoardClick = gestureMoved;
+          dragState = null;
+          pinchState = null;
+          gestureMoved = false;
+          wrap.classList.remove('is-panning');
+        }
+      }
+
+      window.addEventListener('pointerup', endPointer);
+      window.addEventListener('pointercancel', endPointer);
+      window.addEventListener('blur', () => {
+        activePointers.clear();
+        dragState = null;
+        pinchState = null;
+        gestureMoved = false;
+        suppressBoardClick = false;
+        wrap.classList.remove('is-panning');
+      });
+
+      svg.addEventListener(
+        'click',
+        (ev) => {
+          if (ev.detail > 0 && (gestureMoved || suppressBoardClick)) {
+            ev.stopImmediatePropagation();
+            ev.preventDefault();
+          }
+        },
+        true
+      );
+
+      btnZoomIn?.addEventListener('click', () => zoomAt(0.76));
+      btnZoomOut?.addEventListener('click', () => zoomAt(1.3));
+      btnZoomFit?.addEventListener('click', resetToFit);
+
+      btnMoreZoom?.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const isOpen = !zoomMorePop.hidden;
+        zoomMorePop.hidden = isOpen;
+        btnMoreZoom.setAttribute('aria-expanded', String(!isOpen));
+      });
+      document.addEventListener('click', (ev) => {
+        if (zoomMorePop && !zoomMorePop.hidden && !ev.target.closest('.stage-dock-right')) {
+          zoomMorePop.hidden = true;
+          btnMoreZoom?.setAttribute('aria-expanded', 'false');
+        }
+      });
+
+      btnRulersToggle?.addEventListener('click', () => {
+        const nextHidden = !stageRulers.classList.contains('is-hidden');
+        stageRulers.classList.toggle('is-hidden', nextHidden);
+        btnRulersToggle.classList.toggle('active', !nextHidden);
+        syncRulers();
+      });
+
+      const obs = new MutationObserver(() => syncRulers());
+      obs.observe(svg, { attributes: true, attributeFilter: ['viewBox'] });
+      window.addEventListener('resize', () => syncRulers());
+      window.addEventListener('uib68:ruler-sync', () => syncRulers());
+      window.addEventListener('uib68:drawer-toggle', () => setTimeout(syncRulers, 240));
+    })();
+  </script>
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

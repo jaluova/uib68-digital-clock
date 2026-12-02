@@ -1,0 +1,12 @@
+.DS_Store
+._*
+node_modules/
+
+# Private / deployment / media assets excluded from open-source repo
+commercial/
+scripts/
+dist/
+promo.html
+promo-digital-clock.mp4
+src/promo.css
+src/promoDirector.js
