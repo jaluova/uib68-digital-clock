@@ -53,13 +53,13 @@ export function colToRailSlot(col) {
 export function buildAllHoles() {
   const holes = new Map();
 
-  // 1. 左上角蓝壳供电接线柱
+  // 1. 左上角供电接线柱
   holes.set('POST-GND', {
     id: 'POST-GND',
     kind: 'post',
     label: '实验台 GND (0V) 接线柱',
     x: colToX(3, 'L'),
-    y: 262,
+    y: 392,
     internalBus: 'BUS:POST-GND',
   });
   holes.set('POST-V1', {
@@ -67,7 +67,7 @@ export function buildAllHoles() {
     kind: 'post',
     label: '实验台 V1 (+5V) 接线柱',
     x: colToX(7, 'L'),
-    y: 262,
+    y: 392,
     internalBus: 'BUS:POST-V1',
   });
 

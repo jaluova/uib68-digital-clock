@@ -3,97 +3,87 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="在 UIB-68 双面包板上搭建 24 小时数字电子钟。逐步接线，用逻辑笔、示波器和网表诊断检查真实的计数与进位逻辑。" />
   <title>UIB-68 数字电子钟 · 双面包板仿真</title>
-  <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=2" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3 2 8l10 5 10-5-10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></symbol>
+    <symbol id="i-free" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5v9l-9 5-9-5V8Zm0 0 9 5 9-5m-9 5v9M7.5 5.5l9 5"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><path d="M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM9 9a3 3 0 1 1 4.5 2.6c-1 .6-1.5 1.2-1.5 2.4m0 3h.01"/></symbol>
+    <symbol id="i-focus" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+    <symbol id="i-exit" viewBox="0 0 24 24"><path d="M9 4v5H4m11-5v5h5M4 15h5v5m6 0v-5h5"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v9M6 5.5a9 9 0 1 0 12 0"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2Zm9 0v16"/></symbol>
+    <symbol id="i-cursor" viewBox="0 0 24 24"><path d="M4 3l16 7-7 3-3 7Z"/></symbol>
+    <symbol id="i-wire" viewBox="0 0 24 24"><path d="M7.5 17H16a3 3 0 0 0 0-6H8a3 3 0 0 1 0-6h8.5M3 17a2.25 2.25 0 1 0 4.5 0 2.25 2.25 0 0 0-4.5 0ZM16.5 5A2.25 2.25 0 1 0 21 5a2.25 2.25 0 0 0-4.5 0Z"/></symbol>
+    <symbol id="i-probe" viewBox="0 0 24 24"><path d="m3 21 5-5M6 14l10-10 4 4-10 10-4-4Zm-2-2 8 8m3-11 2 2m1-5 3-3"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="m8 4-5 5 5 5M3 9h12a6 6 0 1 1 0 12h-3"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="m16 4 5 5-5 5m5-5H9a6 6 0 1 0 0 12h3"/></symbol>
+    <symbol id="i-ruler" viewBox="0 0 24 24"><path d="M3 16 16 3l5 5L8 21l-5-5Zm5-4 2 2m1-5 3 3m0-6 2 2"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><path d="M9 3H5a2 2 0 0 0-2 2v4m12-6h4a2 2 0 0 1 2 2v4M3 15v4a2 2 0 0 0 2 2h4m6 0h4a2 2 0 0 0 2-2v-4M8 9h8v6H8Z"/></symbol>
+    <symbol id="i-zoom" viewBox="0 0 24 24"><path d="M16 16l5 5M10 3a7 7 0 1 1 0 14 7 7 0 0 1 0-14ZM7 10h6m-3-3v6"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+    <symbol id="i-scope" viewBox="0 0 24 24"><path d="M2 13h5V6h6v12h5v-6h4"/></symbol>
+    <symbol id="i-diag" viewBox="0 0 24 24"><path d="m2 12 4 4 9-10m-4 9 3 3 8-9"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 24 24"><path d="M5 5h14v14H5ZM9 9h6v6H9ZM9 2v3m6-3v3m-6 14v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></symbol>
+    <symbol id="i-step" viewBox="0 0 24 24"><path d="M5 5v14l10-7L5 5Zm14 0v14"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4v16l13-8Z"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+    <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  </svg>
   <div class="app-shell">
-    <!-- 顶部主控工具栏 -->
     <header class="topbar">
-      <div class="topbar-brand">
-        <img class="brand-logo" src="./favicon.svg?v=2" alt="" width="28" height="28" />
-        <div class="brand-text">
-          <div class="brand-title-row">
-            <h1>UIB-68 数字电子钟</h1>
-            <span class="brand-tag">24H</span>
-          </div>
-          <p>双面包板 14 芯基础版 · AGPL-3.0</p>
-        </div>
+      <div class="brand">
+        <img src="./favicon.svg?v=3" alt="" width="34" height="34" />
+        <h1>UIB-68 <span>数字电子钟</span></h1>
       </div>
-
-      <div class="topbar-center">
-        <div class="mode-switch" role="group" aria-label="搭建模式">
-          <button type="button" id="btn-mode-guide" class="mode-btn active">分步搭建</button>
-          <button type="button" id="btn-mode-free" class="mode-btn">自由模式</button>
-        </div>
-
-        <div id="clock-readout" class="clock-readout" aria-label="电子钟实时走时读数">
-          <span class="clock-digits">
-            <span id="readout-hh">--</span><span class="clock-colon">:</span><span id="readout-mm">--</span><span class="clock-colon">:</span><span id="readout-ss">--</span>
-          </span>
-          <span class="clock-indicators">
-            <span class="ind-item" title="LM555 1Hz 秒脉冲闪烁指示">
-              <span id="panel-led-indicator" class="led-dot"></span>
-              <span class="ind-lbl">1Hz</span>
-            </span>
-          </span>
-        </div>
-
-        <span id="badge-status" class="status-badge status-warn">初始化中</span>
+      <div class="mode-switch" role="group" aria-label="搭建模式">
+        <button id="btn-mode-guide"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg>分步搭建</button>
+        <button id="btn-mode-free"><svg class="icon" aria-hidden="true"><use href="#i-free"/></svg>自由模式</button>
       </div>
-
       <div class="topbar-actions">
-        <button type="button" id="btn-open-about" class="tool-btn tool-btn-notice" title="打开使用公告、GitHub 仓库指引与自愿赞赏">公告</button>
-        <button type="button" id="btn-probe-tool" class="tool-btn" title="悬停测量任意插孔高/低/悬空电平">逻辑笔</button>
-        <button type="button" id="btn-undo" class="tool-btn" disabled title="撤销上一步连线或拆装 (Ctrl+Z)">撤销</button>
-        <button type="button" id="btn-lock-wiring" class="tool-btn js-lock-wiring" title="解锁后可在面包板上自由插拔导线">改线已锁</button>
-        <button type="button" id="btn-power" class="power-btn is-on" title="切换 +5V 实验室总电源">电源 ON</button>
-        <button type="button" id="btn-debug-drawer" class="tool-btn tool-btn-accent js-debug-toggle" title="打开/收起右侧示波器、网表、步骤与引脚面板">实验面板</button>
+        <a id="github" href="https://github.com/jaluova/uib68-digital-clock" target="_blank" rel="noopener noreferrer" aria-label="GitHub 开源仓库" title="GitHub 开源仓库"><svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8"></path></svg></a>
+        <button id="btn-open-about" title="操作帮助、开源与赞赏" aria-label="操作帮助、开源与赞赏"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg><span>帮助与赞赏</span></button>
+        <button id="btn-focus" title="专注模式 (F)" aria-label="专注模式"><svg class="icon" aria-hidden="true"><use href="#i-focus"/></svg></button>
+        <span class="divide"></span>
+        <button id="btn-power" aria-label="切换 +5V 电源" title="切换 +5V 电源"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg><span>已通电</span></button>
+        <button id="btn-debug-drawer" class="js-debug-toggle" aria-controls="debug-drawer" aria-label="实验面板" title="展开或收起实验面板 (D)"><svg class="icon" aria-hidden="true"><use href="#i-panel"/></svg><span>实验面板</span></button>
       </div>
     </header>
 
-    <!-- 全屏交互面包板画布区 -->
-    <main id="board-stage-wrap" class="board-stage-wrap">
-      <!-- 动态对齐标尺 -->
-      <div id="stage-rulers" class="stage-rulers is-hidden" aria-hidden="true">
-        <div id="ruler-top" class="ruler-top"></div>
-        <div id="ruler-left" class="ruler-left"></div>
+    <main id="board-stage-wrap" class="board-stage-wrap" aria-label="电路画布">
+      <div class="tool-rail" role="group" aria-label="画布工具">
+        <button type="button" id="btn-browse" title="浏览与平移 (V)"><svg class="icon" aria-hidden="true"><use href="#i-cursor"/></svg>浏览</button>
+        <button type="button" id="btn-lock-wiring" title="手动接线与拆装 (W)"><svg class="icon" aria-hidden="true"><use href="#i-wire"/></svg>接线</button>
+        <button type="button" id="btn-probe-tool" title="测量电平 (P)"><svg class="icon" aria-hidden="true"><use href="#i-probe"/></svg>逻辑笔</button>
+        <span class="divide"></span>
+        <button type="button" id="btn-rulers-toggle" aria-pressed="false" title="显示坐标 (R)"><svg class="icon" aria-hidden="true"><use href="#i-ruler"/></svg>标尺</button>
+        <span class="divide"></span>
+        <button type="button" id="btn-undo" title="撤销 (⌘/Ctrl Z)"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg>撤销</button>
+        <button type="button" id="btn-redo" title="重做 (⌘/Ctrl Shift Z)"><svg class="icon" aria-hidden="true"><use href="#i-redo"/></svg>重做</button>
       </div>
-
-      <!-- 核心 SVG 双半区面包板 -->
-      <svg id="board-svg" class="board-svg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"></svg>
-
-      <!-- 顶部轻量化提示条（悬停孔位/元件或开逻辑笔时浮现） -->
-      <div id="hover-info" class="hover-chip is-idle" aria-live="polite"></div>
+      <button id="exit-focus" title="退出专注模式 (Esc)"><svg class="icon" aria-hidden="true"><use href="#i-exit"/></svg>退出专注</button>
+      <div class="viewport">
+        <div id="stage-rulers" class="stage-rulers is-hidden" aria-hidden="true">
+          <div id="ruler-top" class="ruler-top"></div>
+          <div id="ruler-left" class="ruler-left"></div>
+        </div>
+        <svg id="board-svg" data-zoom-detail="lo" viewBox="-30 248 2506 1460" aria-label="UIB-68 双面包板" class="board-svg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"></svg>
+      </div>
       <div id="wire-tool-hint" class="wire-tool-hint" hidden></div>
-      <div id="action-toast" class="action-toast" role="status" aria-live="polite"></div>
+      <div id="action-toast" class="action-toast" role="status"></div>
       <div id="logic-probe-tip" class="logic-probe-tip" hidden></div>
-
-      <!-- 左下角悬浮步骤卡（分步搭建模式下显示） -->
-      <section id="canvas-step-hud" class="canvas-step-hud" aria-label="当前搭建步骤">
-        <div class="hud-head">
-          <div class="hud-badges">
-            <span id="hud-badge" class="hud-step-badge">第 30 / 30 步</span>
-            <span id="hud-step-meta" class="hud-step-meta"></span>
-          </div>
-          <button type="button" id="hud-collapse" class="hud-collapse-btn" aria-controls="hud-body" aria-expanded="true">收起步骤</button>
-        </div>
-        <div id="hud-body" class="hud-body">
-          <h2 id="hud-title" class="hud-title">加载中...</h2>
-          <p id="hud-desc" class="hud-desc"></p>
-          <div class="hud-actions">
-            <button type="button" id="hud-prev" class="hud-btn">上一步</button>
-            <button type="button" id="hud-apply" class="hud-btn hud-btn-primary">装入本步</button>
-            <button type="button" id="hud-next" class="hud-btn">下一步</button>
-            <span class="hud-sep"></span>
-            <button type="button" id="hud-all" class="hud-btn">一键装入</button>
-            <button type="button" id="hud-reset-step" class="hud-btn hud-btn-ghost">从第1步搭</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- 右下角视角与缩放控制坞 -->
+      <!-- 画布视角与缩放 -->
       <div class="stage-dock-right" aria-label="画布视角与缩放控制">
         <div id="zoom-more-pop" class="zoom-more-pop" hidden>
           <div class="zoom-pop-title">模块局部特写</div>
@@ -112,52 +102,100 @@
             <button type="button" class="zoom-btn active" data-zoom="wide">全板</button>
             <button type="button" class="zoom-btn" data-zoom="left">左板</button>
             <button type="button" class="zoom-btn" data-zoom="right">右板</button>
-            <button type="button" class="zoom-btn" data-zoom="bridge">跨桥</button>
-            <button type="button" id="btn-more-zoom" class="zoom-more-btn" aria-expanded="false">局部 ▾</button>
+            <button type="button" class="zoom-btn" data-zoom="bridge">跨板</button>
+            <button type="button" id="btn-more-zoom" class="zoom-more-btn" aria-expanded="false">局部<svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></button>
           </div>
 
           <div class="zoom-stepper">
-            <button type="button" id="btn-zoom-out" class="zoom-step-btn" title="缩小">−</button>
-            <span id="zoom-label" class="zoom-label">100%</span>
-            <button type="button" id="btn-zoom-in" class="zoom-step-btn" title="放大">+</button>
-            <button type="button" id="btn-zoom-fit" class="zoom-step-btn zoom-fit-btn" title="适配整板视野">适配</button>
-            <button type="button" id="btn-rulers-toggle" class="zoom-step-btn zoom-ruler-btn" title="显示/隐藏列号行标标尺">标尺</button>
+            <button type="button" id="btn-zoom-out" class="zoom-step-btn" title="缩小"><svg class="icon" aria-hidden="true"><use href="#i-min"/></svg></button>
+            <button id="zoom-label" class="zoom-label" title="恢复全板视图">100%</button>
+            <button type="button" id="btn-zoom-in" class="zoom-step-btn" title="放大"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+            <button type="button" id="btn-zoom-fit" class="zoom-step-btn zoom-fit-btn" title="适配整板视野"><svg class="icon" aria-hidden="true"><use href="#i-fit"/></svg></button>
           </div>
         </div>
       </div>
 
-      <!-- 右侧可收起检查与控制抽屉 -->
-      <aside id="debug-drawer" class="debug-drawer" aria-label="实验调试与验收抽屉">
-      <div class="drawer-header">
-        <div class="drawer-tabs" role="tablist">
-          <button type="button" class="drawer-tab active" data-tab="scope" role="tab">示波·时钟</button>
-          <button type="button" class="drawer-tab" data-tab="diag" role="tab">网表诊断</button>
-          <button type="button" class="drawer-tab" data-tab="guide" role="tab">分步搭建</button>
-          <button type="button" class="drawer-tab" data-tab="pinout" role="tab">芯片引脚</button>
-        </div>
-        <button type="button" id="btn-drawer-close" class="drawer-close-btn" title="收起面板">✕</button>
-      </div>
+    </main>
 
+    <aside id="debug-drawer" class="debug-drawer" aria-label="实验面板">
+      <button id="btn-drawer-close" aria-label="收起实验面板"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></button>
+      <div class="instruments">
+        <div id="clock-readout" class="clock-readout">
+          <div class="clock-caption">
+            <span><svg class="icon" aria-hidden="true"><use href="#i-pulse"/></svg><span id="clock-state">实时读数</span></span>
+            <span><i id="panel-led-indicator"></i>1 Hz</span>
+          </div>
+          <svg id="clock-face" viewBox="0 0 270 58" aria-hidden="true"></svg>
+          <span class="sr-only" aria-label="时分秒"><span id="readout-hh">--</span>:<span id="readout-mm">--</span>:<span id="readout-ss">--</span></span>
+        </div>
+        <div class="transport">
+          <button id="btn-pause" title="暂停或继续仿真（空格）"><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg><span>暂停</span></button>
+          <button id="btn-pulse-once" title="单步执行一个秒脉冲"><svg class="icon" aria-hidden="true"><use href="#i-step"/></svg>单步</button>
+          <select id="scope-speed" class="ctrl-select" title="仿真走时倍速">
+                <option value="1">1× 速度</option>
+                <option value="2">2×</option>
+                <option value="10">10×</option>
+                <option value="60">60×</option>
+                <option value="300">300×</option>
+                <option value="600">600×</option>
+              </select>
+        </div>
+      </div>
+      <div class="drawer-tabs" role="tablist" aria-label="实验工具">
+          <button type="button" class="drawer-tab" data-tab="guide" role="tab" id="tab-guide" aria-controls="pane-guide"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg>搭建</button>
+          <button type="button" class="drawer-tab" data-tab="scope" role="tab" id="tab-scope" aria-controls="pane-scope"><svg class="icon" aria-hidden="true"><use href="#i-scope"/></svg>示波</button>
+          <button type="button" class="drawer-tab" data-tab="diag" role="tab" id="tab-diag" aria-controls="pane-diag"><svg class="icon" aria-hidden="true"><use href="#i-pulse"/></svg>诊断</button>
+          <button type="button" class="drawer-tab" data-tab="pinout" role="tab" id="tab-pinout" aria-controls="pane-pinout"><svg class="icon" aria-hidden="true"><use href="#i-chip"/></svg>引脚</button>
+      </div>
       <div class="drawer-body">
-        <!-- Tab 1: 示波器 & 24H 快捷测验 -->
-        <section class="drawer-pane active" data-pane="scope">
+        <section class="drawer-pane" data-pane="guide" id="pane-guide" role="tabpanel" aria-labelledby="tab-guide">
+          <div class="guide-head">
+            <h2>搭建进度</h2>
+            <span id="progress-label"></span>
+          </div>
+          <div id="guide-steps-strip" class="steps-strip" aria-label="选择搭建步骤"></div>
+          <div id="canvas-step-hud" class="current-step">
+            <div class="step-meta">
+              <label class="step-picker">
+                <strong id="hud-badge"></strong>
+                <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+                <select id="step-select" aria-label="跳转到指定步骤"></select>
+              </label>
+              <span id="hud-step-meta"></span>
+            </div>
+            <h3 id="hud-title"></h3>
+            <p id="hud-desc"></p>
+            <div class="guide-actions">
+              <button id="hud-prev"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>上一步</button>
+              <button id="hud-apply">装入本步</button>
+              <button id="hud-next" class="primary">下一步</button>
+            </div>
+          </div>
+          <div class="guide-shortcuts">
+            <button id="hud-reset-step" title="清空当前接线，回到第 1 步，可撤销"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg>从头搭建</button>
+            <button id="hud-all"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg>全部装入</button>
+            <button id="btn-verify-module"><svg class="icon" aria-hidden="true"><use href="#i-diag"/></svg>模块验收</button>
+          </div>
+          <div id="guide-verify-result" aria-live="polite"></div>
+          <div class="guide-head"><h2>电路模块</h2><span>7 个模块</span></div>
+          <div id="guide-module-pills" class="module-pills"></div>
+          <details class="guide-more">
+            <summary>本步接线清单</summary>
+            <div id="guide-step-detail" class="step-detail-card"></div>
+          </details>
+          <details class="guide-more">
+            <summary>观察与排错</summary>
+            <div id="guide-observe-card" class="observe-card"></div>
+          </details>
+        </section>
+        <!-- 示波器 & 24H 快捷测验 -->
+        <section class="drawer-pane" data-pane="scope" id="pane-scope" role="tabpanel" aria-labelledby="tab-scope">
           <div class="scope-toolbar">
             <div class="scope-mode-switch">
-              <button type="button" id="btn-scope-logic" class="scope-mode-btn active" data-scope-mode="logic">5通道逻辑仪</button>
+              <button type="button" id="btn-scope-logic" class="scope-mode-btn active" data-scope-mode="logic">逻辑分析仪</button>
               <button type="button" id="btn-scope-analog" class="scope-mode-btn" data-scope-mode="analog">555 充放电</button>
             </div>
-            <div class="scope-run-controls">
-              <select id="scope-speed" class="ctrl-select" title="仿真走时倍速">
-                <option value="1">1x 实时</option>
-                <option value="2">2x</option>
-                <option value="10">10x</option>
-                <option value="60">60x (1分/秒)</option>
-                <option value="300">300x</option>
-                <option value="600">600x (10分/秒)</option>
-              </select>
-              <button type="button" id="btn-pulse-once" class="btn-mini">+1s</button>
-              <button type="button" id="btn-reset-counters" class="btn-mini">清零</button>
-            </div>
+            <button id="btn-reset-counters" class="btn-mini">清零</button>
           </div>
 
           <div class="scope-canvas-wrap">
@@ -170,71 +208,51 @@
               <h3>进位与跨日快捷跳转</h3>
             </div>
             <p class="match-card-desc">
-              跳到关键进位前 4 秒，配合上方波形看 <code>09→10</code> 和 <code>23:59→00:00</code>。
+              跳到进位前 4 个秒脉冲的位置，配合上方波形看 <code>09→10</code> 和 <code>23:59→00:00</code>。
             </p>
             <div class="quick-jump-row">
-              <button type="button" id="btn-jump-carry" class="btn-mini btn-accent">09:59:56 进位</button>
-              <button type="button" id="btn-jump-midnight" class="btn-mini btn-accent">23:59:56 跨日</button>
-              <button type="button" id="btn-jump-zero" class="btn-mini">00:00:00 归零</button>
+              <button type="button" id="btn-jump-carry" class="btn-mini btn-accent">09:59:56</button>
+              <button type="button" id="btn-jump-midnight" class="btn-mini btn-accent">23:59:56</button>
+              <button type="button" id="btn-jump-zero" class="btn-mini">00:00:00</button>
             </div>
           </div>
         </section>
 
-        <!-- Tab 2: 实时网表与级联诊断 -->
-        <section class="drawer-pane" data-pane="diag">
+        <!-- 实时网表与级联诊断 -->
+        <section class="drawer-pane" data-pane="diag" id="pane-diag" role="tabpanel" aria-labelledby="tab-diag">
           <div id="diag-summary" class="diag-summary"></div>
           <div id="diag-checks" class="diag-checks"></div>
           <div id="diag-theory" class="diag-theory"></div>
         </section>
 
-        <!-- Tab 3: 7大板块 30步搭建指南 & 验收 -->
-        <section class="drawer-pane" data-pane="guide">
-          <div id="guide-module-pills" class="module-pills"></div>
-          <div id="guide-steps-strip" class="steps-strip"></div>
-
-          <div id="guide-verify-box" class="verify-box">
-            <div class="verify-head-bar">
-              <span>板块逐级通关验收</span>
-              <button type="button" id="btn-verify-module" class="btn-mini btn-accent">检验当前板块</button>
-            </div>
-            <div id="guide-verify-result" class="guide-verify-result"></div>
-          </div>
-
-          <div id="guide-observe-card" class="observe-card"></div>
-          <div id="guide-step-detail" class="step-detail-card"></div>
-
-          <div class="guide-footer-actions">
-            <button type="button" id="btn-step-prev" class="btn-mini">上一步</button>
-            <button type="button" id="btn-step-apply" class="btn-mini btn-accent">装入本步</button>
-            <button type="button" id="btn-step-next" class="btn-mini">下一步</button>
-            <button type="button" id="btn-install-all" class="btn-mini">一键装入</button>
-            <button type="button" id="btn-reset-all" class="btn-mini btn-danger-ghost">清空重置</button>
-          </div>
-        </section>
-
-        <!-- Tab 4: 14芯实时引脚图与电压探测 -->
-        <section class="drawer-pane" data-pane="pinout">
+        <!-- 14芯实时引脚图与电压探测 -->
+        <section class="drawer-pane" data-pane="pinout" id="pane-pinout" role="tabpanel" aria-labelledby="tab-pinout">
           <div class="pinout-toolbar">
-            <select id="pinout-chip-select" class="ctrl-select"></select>
+            <select id="pinout-chip-select" aria-label="选择芯片" class="ctrl-select"></select>
             <button type="button" id="pinout-focus-btn" class="btn-mini btn-accent">板面定位</button>
           </div>
           <div id="pinout-widget" class="pinout-widget"></div>
         </section>
       </div>
     </aside>
-    </main>
+    <footer class="status-line">
+      <button id="badge-status" class="status-badge" title="查看网表诊断">初始化中</button>
+      <span><svg class="icon" aria-hidden="true"><use href="#i-chip"/></svg><span id="chip-count"></span></span>
+      <span><svg class="icon" aria-hidden="true"><use href="#i-wire"/></svg><span id="wire-count"></span></span>
+      <div id="hover-info" class="hover-chip is-idle"></div>
+      <span class="license">AGPL-3.0</span>
+    </footer>
   </div>
-
   <div id="about-modal" class="about-modal" hidden role="dialog" aria-modal="true" aria-labelledby="about-modal-title">
     <div class="about-modal-backdrop" data-about-close></div>
     <div class="about-modal-card">
       <div class="about-modal-head">
         <h3 id="about-modal-title">写在前面</h3>
-        <button type="button" id="btn-close-about" class="drawer-close-btn" title="关闭">✕</button>
+        <button type="button" id="btn-close-about" class="drawer-close-btn" title="关闭" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
       </div>
       <div id="about-modal-body" class="about-modal-body"></div>
       <div class="about-modal-foot">
-        <label class="about-dismiss-check">
+        <label class="about-dismiss-check" hidden>
           <input type="checkbox" id="about-dont-show" />
           <span id="about-dont-show-label">下次不再弹出</span>
         </label>
@@ -246,8 +264,6 @@
   <!-- 视口平移/滚轮缩放/双指捏合缩放/双板对齐标尺控制器 -->
   <script>
     (function () {
-      const BASE_W = 2446;
-      const BASE_H = 1682;
       const MIN_ZOOM = 0.45;
       const MAX_ZOOM = 12.0;
 
@@ -265,6 +281,7 @@
       const rulerLeft = document.getElementById('ruler-left');
 
       if (!wrap || !svg) return;
+      const { x: minX, y: minY, width: BASE_W, height: BASE_H } = svg.viewBox.baseVal;
 
       const LEFT_START_X = 62;
       const RIGHT_START_X = 1254;
@@ -290,10 +307,10 @@
 
       function parseVB() {
         const raw = svg.getAttribute('viewBox');
-        if (!raw) return { x: 0, y: 0, w: BASE_W, h: BASE_H };
+        if (!raw) return { x: minX, y: minY, w: BASE_W, h: BASE_H };
         const p = raw.trim().split(/\s+/).map(Number);
         if (p.length !== 4 || p.some((n) => !Number.isFinite(n))) {
-          return { x: 0, y: 0, w: BASE_W, h: BASE_H };
+          return { x: minX, y: minY, w: BASE_W, h: BASE_H };
         }
         return { x: p[0], y: p[1], w: p[2], h: p[3] };
       }
@@ -336,13 +353,14 @@
         }
         const mW = Math.min(BASE_W, w) * 0.32;
         const mH = Math.min(BASE_H, h) * 0.32;
-        const x = Math.max(mW - w, Math.min(BASE_W - mW, vb.x));
-        const y = Math.max(mH - h, Math.min(BASE_H - mH, vb.y));
+        const x = Math.max(minX + mW - w, Math.min(minX + BASE_W - mW, vb.x));
+        const y = Math.max(minY + mH - h, Math.min(minY + BASE_H - mH, vb.y));
         const viewBox = `${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}`;
         const detail = w < BASE_W * 0.82 ? 'hi' : 'lo';
         if (svg.getAttribute('data-zoom-detail') !== detail) svg.setAttribute('data-zoom-detail', detail);
         if (svg.getAttribute('viewBox') === viewBox) return;
         svg.setAttribute('viewBox', viewBox);
+        window.__app?.boardView.markView('custom');
         // Independent preset and animation changes are handled by the observer.
         obs.takeRecords();
         syncRulers(rect);
@@ -417,7 +435,7 @@
         if (wideBtn) {
           wideBtn.click();
         } else {
-          applyVB({ x: 0, y: 0, w: BASE_W, h: BASE_H });
+          applyVB({ x: minX, y: minY, w: BASE_W, h: BASE_H });
         }
       }
 
@@ -426,7 +444,8 @@
         'wheel',
         (ev) => {
           ev.preventDefault();
-          const factor = ev.deltaY < 0 ? 0.86 : 1.16;
+          const delta = ev.deltaY * (ev.deltaMode === 1 ? 16 : 1);
+          const factor = Math.exp(Math.max(-0.22, Math.min(0.22, delta * (ev.ctrlKey ? 0.012 : 0.002))));
           zoomAt(factor, ev.clientX, ev.clientY);
         },
         { passive: false }
@@ -600,6 +619,7 @@
 
       btnZoomIn?.addEventListener('click', () => zoomAt(0.76));
       btnZoomOut?.addEventListener('click', () => zoomAt(1.3));
+      zoomLabel.addEventListener('click', resetToFit);
       btnZoomFit?.addEventListener('click', resetToFit);
 
       btnMoreZoom?.addEventListener('click', (ev) => {
@@ -609,7 +629,7 @@
         btnMoreZoom.setAttribute('aria-expanded', String(!isOpen));
       });
       document.addEventListener('click', (ev) => {
-        if (zoomMorePop && !zoomMorePop.hidden && !ev.target.closest('.stage-dock-right')) {
+        if (!zoomMorePop.hidden && !btnMoreZoom.contains(ev.target)) {
           zoomMorePop.hidden = true;
           btnMoreZoom?.setAttribute('aria-expanded', 'false');
         }
@@ -619,14 +639,14 @@
         const nextHidden = !stageRulers.classList.contains('is-hidden');
         stageRulers.classList.toggle('is-hidden', nextHidden);
         btnRulersToggle.classList.toggle('active', !nextHidden);
+        btnRulersToggle.setAttribute('aria-pressed', String(!nextHidden));
         syncRulers();
       });
 
       const obs = new MutationObserver(() => syncRulers());
       obs.observe(svg, { attributes: true, attributeFilter: ['viewBox'] });
-      window.addEventListener('resize', () => syncRulers());
+      new ResizeObserver(() => syncRulers()).observe(svg);
       window.addEventListener('uib68:ruler-sync', () => syncRulers());
-      window.addEventListener('uib68:drawer-toggle', () => setTimeout(syncRulers, 240));
     })();
   </script>
   <script type="module" src="./src/app.js"></script>

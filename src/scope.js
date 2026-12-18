@@ -270,13 +270,13 @@ function renderAnalogScope(ctx, dims, sim, analysis, cfg) {
   ctx.fillStyle = '#e2e8f0';
   ctx.fillText(`${cfg.vcLabel} ${curVc.toFixed(2)}V`, 21, 15.5);
 
-  const outX = 128;
+  const outX = w < 355 ? 101 : 128;
   fillPill(ctx, outX, 5, 6, 14, 2, cfg.outColor);
   ctx.fillStyle = '#e2e8f0';
   ctx.fillText(`${cfg.outLabel} ${curOut > 2.5 ? 'HI' : 'LO'}`, outX + 11, 15.5);
 
   const tagText = cfg.metricTag;
-  const tagW = Math.min(134, Math.max(66, tagText.length * 7.2 + 16));
+  const tagW = Math.min(w - outX - 81, Math.max(66, tagText.length * 7.2 + 16));
   const badState = !analysis.canOscillate && analysis.powerOn;
   fillPill(
     ctx,
@@ -290,7 +290,7 @@ function renderAnalogScope(ctx, dims, sim, analysis, cfg) {
   );
   ctx.fillStyle = badState ? '#fca5a5' : '#7dd3fc';
   ctx.font = `600 10px ${FONT_MONO}`;
-  ctx.fillText(tagText, w - tagW - 2, 16);
+  ctx.fillText(tagText, w - tagW - 2, 16, tagW - 16);
 
   const tEnd = sim.simTime;
   const tStart = tEnd - windowSec;
@@ -375,7 +375,7 @@ function renderAnalogScope(ctx, dims, sim, analysis, cfg) {
 
   ctx.font = `500 9.5px ${FONT_MONO}`;
   ctx.fillStyle = '#94a3b8';
-  ctx.fillText(`t = ${tEnd.toFixed(1)}s`, w - 74, h - 6);
+  ctx.fillText(`t = ${tEnd.toFixed(1)}s`, w - 84, h - 6, 76);
 }
 
 function paintLogicBackdrop(bctx, w, h, windowSec) {
@@ -576,5 +576,8 @@ function renderLogicAnalyzer(ctx, dims, sim, analysis, activeChannelKey = null) 
       : '实时 HH:MM:SS 时序';
   ctx.font = `500 9.5px ${FONT_MONO}`;
   ctx.fillStyle = '#94a3b8';
-  ctx.fillText(modeLabel, Math.max(padL + 110, w - 122), h - 6);
+  ctx.save();
+  ctx.textAlign = 'right';
+  ctx.fillText(modeLabel, w - padR, h - 6, w - padL - 55);
+  ctx.restore();
 }

@@ -1,3 +1,4 @@
+import { createReadout } from './readout.js';
 import { buildAllHoles } from './uib68.js';
 import {
   MODULES,
@@ -28,7 +29,7 @@ const CHIP_META = {
     notes: [
       'Pin 2 (TRIG) < 1/3 Vcc (1.67V) 置位输出高电平，Pin 6 (THRES) > 2/3 Vcc (3.33V) 复位输出低电平',
       'Pin 4 (/RESET) 必须接 +5V 才能振荡；Pin 7 (DISCH) 经 Rb 对电容 C 放电',
-      '理论公式：f ≈ 1.44 / ((Ra + 2·Rb) · C)，1Hz 配置 Ra=2.2kΩ, Rb=2.4kΩ, C=220μF',
+      '理论公式：f ≈ 1.44 / ((Ra + 2·Rb) · C)，1Hz 配置 Ra=1.5kΩ, Rb=2.4kΩ, C=220μF',
     ],
   },
   '74LS00': {
@@ -120,9 +121,11 @@ export class App {
     this.scopeMode = 'logic';
     this.speedMultiplier = 1;
     this.selectedPinoutChipId = 'L_B_163_HU';
-    this.activeTab = 'scope';
+    this.activeTab = 'guide';
     this.drawerOpen = false;
-    this.hudCollapsed = window.matchMedia('(max-width: 760px) and (max-height: 700px)').matches;
+    this.paused = false;
+    this.focusMode = false;
+    this.redoStack = [];
     this.activeScopeChKey = null;
     this.verifyResult = null;
     this.customWireSeq = 1;
@@ -135,18 +138,23 @@ export class App {
     this._uiTick = 0;
 
     this._cacheDom();
+    this.drawReadout = createReadout(document.getElementById('clock-face'));
     this._initBoardView();
     this._populateSelects();
     this._bindEvents();
     this._initAboutModal();
 
-    // 默认上电即展示完整 24H 时钟（23:59:55 起步，4秒后直观看跨日 23:59→00:00 归零）
+    // 默认上电即展示完整 24H 时钟（23:59:55 起步，5 个脉冲后观察跨日 23:59→00:00 归零）
     this.reanalyzeAndRender({ resetVerify: false });
     this.sim.setPresetTime(23, 59, 55);
     this.sim.propagateDigital(this.lastAnalysis, false, true);
     this.boardView.updateLiveVisuals(this.sim);
     this._updateAllUI();
 
+    this.setActiveTab('guide');
+    const compact = window.matchMedia('(max-height: 580px), (max-width: 760px) and (max-height: 690px)');
+    this.setDrawerOpen(!compact.matches);
+    compact.addEventListener('change', () => this.setDrawerOpen(!compact.matches));
     this._startLoop();
   }
 
@@ -180,7 +188,15 @@ export class App {
       actionToast: q('action-toast'),
       logicProbeTip: q('logic-probe-tip'),
       hud: q('canvas-step-hud'),
-      hudCollapse: q('hud-collapse'),
+      btnPause: q('btn-pause'),
+      btnBrowse: q('btn-browse'),
+      btnRedo: q('btn-redo'),
+      btnFocus: q('btn-focus'),
+      clockState: q('clock-state'),
+      progressLabel: q('progress-label'),
+      chipCount: q('chip-count'),
+      wireCount: q('wire-count'),
+      stepSelect: q('step-select'),
       hudBadge: q('hud-badge'),
       hudTitle: q('hud-title'),
       hudDesc: q('hud-desc'),
@@ -191,6 +207,7 @@ export class App {
       hudAll: q('hud-all'),
       hudResetStep: q('hud-reset-step'),
       drawer: q('debug-drawer'),
+      drawerBody: document.querySelector('.drawer-body'),
       btnDrawerClose: q('btn-drawer-close'),
       tabButtons: [...document.querySelectorAll('.drawer-tab[data-tab]')],
       tabPanes: [...document.querySelectorAll('.drawer-pane[data-pane]')],
@@ -213,11 +230,6 @@ export class App {
       guideVerifyResult: q('guide-verify-result'),
       guideObserveCard: q('guide-observe-card'),
       guideStepDetail: q('guide-step-detail'),
-      btnStepPrev: q('btn-step-prev'),
-      btnStepApply: q('btn-step-apply'),
-      btnStepNext: q('btn-step-next'),
-      btnInstallAll: q('btn-install-all'),
-      btnResetAll: q('btn-reset-all'),
       pinoutChipSelect: q('pinout-chip-select'),
       pinoutFocusBtn: q('pinout-focus-btn'),
       pinoutWidget: q('pinout-widget'),
@@ -261,15 +273,21 @@ export class App {
 
     if (this.el.guideModulePills) {
       this.el.guideModulePills.innerHTML = MODULES.map(
-        (m) =>
-          `<button type="button" class="mod-pill" data-module="${m.id}" title="${escapeHtml(m.subtitle || m.title)}">${escapeHtml(m.title)}</button>`
+          (m) => `<button type="button" class="mod-pill" data-module="${m.id}" title="定位到第 ${m.range[0]} 步">
+            <span class="mod-icon"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>${m.id}</span></span>
+            <span>${escapeHtml(m.title.split(' · ')[1])}</span>
+            <small>${m.range.join(' – ')} 步</small>
+            <svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>`
       ).join('');
     }
 
+    for (const step of STEPS) {
+      this.el.stepSelect.add(new Option(`第 ${step.id} 步 · ${step.title}`, step.id));
+    }
     if (this.el.guideStepsStrip) {
       this.el.guideStepsStrip.innerHTML = STEPS.map(
         (s) =>
-          `<button type="button" class="step-pill" data-step="${s.id}" data-mod="${s.module}" title="第${s.id}步：${escapeHtml(s.title)}">${s.id}</button>`
+          `<button type="button" class="step-pill" tabindex="-1" data-step="${s.id}" data-mod="${s.module}" aria-label="第 ${s.id} 步" title="第${s.id}步：${escapeHtml(s.title)}">${s.id}</button>`
       ).join('');
     }
   }
@@ -278,13 +296,17 @@ export class App {
     this.el.btnModeGuide?.addEventListener('click', () => this.setMode('guide'));
     this.el.btnModeFree?.addEventListener('click', () => this.setMode('free'));
 
-    this.el.btnProbeTool?.addEventListener('click', () => this.toggleProbeTool());
+    this.el.btnBrowse.addEventListener('click', () => this.setTool('browse'));
+    this.el.btnProbeTool.addEventListener('click', () => this.setTool(this.probeToolActive ? 'browse' : 'probe'));
+    this.el.btnLockWiring.addEventListener('click', () => this.setTool(this.wiringLocked ? 'wire' : 'browse'));
+    this.el.btnRedo.addEventListener('click', () => this.redo());
+    this.el.btnPause.addEventListener('click', () => this.setPaused(!this.paused));
+    this.el.btnFocus.addEventListener('click', () => this.setFocusMode(true));
+    document.getElementById('exit-focus').addEventListener('click', () => this.setFocusMode(false));
+    this.el.badgeStatus.addEventListener('click', () => this.setActiveTab('diag'));
     this.el.btnUndo?.addEventListener('click', () => this.undo());
     this.el.btnPower?.addEventListener('click', () => this.togglePower());
 
-    for (const btn of document.querySelectorAll('.js-lock-wiring')) {
-      btn.addEventListener('click', () => this.toggleWiringLock());
-    }
     for (const btn of document.querySelectorAll('.js-debug-toggle')) {
       btn.addEventListener('click', () => this.toggleDrawer());
     }
@@ -294,30 +316,23 @@ export class App {
       tab.addEventListener('click', () => this.setActiveTab(tab.dataset.tab));
     }
 
-    // Canvas HUD & Guide Step Controls
-    const updateHudCollapse = () => {
-      this.el.hud?.classList.toggle('is-collapsed', this.hudCollapsed);
-      this.el.hudCollapse?.setAttribute('aria-expanded', String(!this.hudCollapsed));
-      if (this.el.hudCollapse) {
-        this.el.hudCollapse.textContent = this.hudCollapsed ? '展开步骤' : '收起步骤';
-      }
-    };
-    updateHudCollapse();
-    this.el.hudCollapse?.addEventListener('click', () => {
-      this.hudCollapsed = !this.hudCollapsed;
-      updateHudCollapse();
+    this.el.drawer.querySelector('.drawer-tabs').addEventListener('keydown', (ev) => {
+      const tabs = this.el.tabButtons;
+      const i = tabs.indexOf(ev.target);
+      if (i < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) return;
+      ev.preventDefault();
+      const index = ev.key === 'Home' ? 0 : ev.key === 'End' ? tabs.length - 1
+        : (i + (ev.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+      this.setActiveTab(tabs[index].dataset.tab);
+      tabs[index].focus();
     });
+
+    this.el.stepSelect.addEventListener('change', () => this.goToStep(this.el.stepSelect.value));
     this.el.hudPrev?.addEventListener('click', () => this.goToStep(this.currentStep - 1));
     this.el.hudApply?.addEventListener('click', () => this.applyStep(this.currentStep));
     this.el.hudNext?.addEventListener('click', () => this.applyAndNextStep());
     this.el.hudAll?.addEventListener('click', () => this.installAll());
     this.el.hudResetStep?.addEventListener('click', () => this.resetToStepOne());
-
-    this.el.btnStepPrev?.addEventListener('click', () => this.goToStep(this.currentStep - 1));
-    this.el.btnStepApply?.addEventListener('click', () => this.applyStep(this.currentStep));
-    this.el.btnStepNext?.addEventListener('click', () => this.applyAndNextStep());
-    this.el.btnInstallAll?.addEventListener('click', () => this.installAll());
-    this.el.btnResetAll?.addEventListener('click', () => this.resetToStepOne());
 
     this.el.guideModulePills?.addEventListener('click', (ev) => {
       const btn = ev.target.closest('.mod-pill[data-module]');
@@ -376,6 +391,7 @@ export class App {
     this.el.btnPulseOnce?.addEventListener('click', () => {
       if (!this.lastAnalysis) return;
       const stepped = this.sim.pulseOnce(this.lastAnalysis);
+      if (stepped) this.setPaused(true);
       this.boardView.updateLiveVisuals(this.sim);
       this._updateReadoutAndScope();
       if (!stepped) {
@@ -387,10 +403,10 @@ export class App {
     });
 
     this.el.btnJumpCarry?.addEventListener('click', () => {
-      this._jumpToPresetTime(9, 59, 56, '已置数至 09:59:56，4 秒后观察 09→10 同期进位');
+      this._jumpToPresetTime(9, 59, 56, '已置数至 09:59:56，4 个秒脉冲后观察 09→10 同期进位');
     });
     this.el.btnJumpMidnight?.addEventListener('click', () => {
-      this._jumpToPresetTime(23, 59, 56, '已置数至 23:59:56，4 秒后观察 23:59→00:00 跨日归零');
+      this._jumpToPresetTime(23, 59, 56, '已置数至 23:59:56，4 个秒脉冲后观察 23:59→00:00 跨日归零');
     });
     this.el.btnJumpZero?.addEventListener('click', () => {
       this._jumpToPresetTime(0, 0, 0, '已置数至 00:00:00');
@@ -412,6 +428,7 @@ export class App {
       if (this.scopeMode !== 'logic') return;
       const ch = this._pickScopeChannel(ev);
       if (!ch) return;
+      if (window.matchMedia('(max-height: 540px)').matches) this.setDrawerOpen(false);
       this.boardView.setZoomMode(ch.zoom);
       this.boardView.setHoverTarget(ch.holeId, this.lastAnalysis);
       this.showToast(`已定位示波通道「${ch.label}」测点 ${ch.holeId}`);
@@ -423,6 +440,7 @@ export class App {
       this._renderPinoutWidget();
     });
     this.el.pinoutFocusBtn?.addEventListener('click', () => {
+      if (window.matchMedia('(max-height: 540px)').matches) this.setDrawerOpen(false);
       if (this.selectedPinoutChipId === 'SEG7') {
         this.boardView.setZoomMode('disp');
         this.showToast('已定位至数码管显示区域');
@@ -444,12 +462,7 @@ export class App {
     // Zoom Buttons sync with BoardView
     for (const btn of document.querySelectorAll('.zoom-btn[data-zoom]')) {
       btn.addEventListener('click', () => {
-        const mode = btn.dataset.zoom;
-        this.boardView.setZoomMode(mode);
-        for (const b of document.querySelectorAll('.zoom-btn[data-zoom]')) {
-          b.classList.toggle('active', b === btn);
-        }
-        window.dispatchEvent(new CustomEvent('uib68:ruler-sync'));
+        this.boardView.setZoomMode(btn.dataset.zoom);
       });
     }
 
@@ -462,26 +475,41 @@ export class App {
       if (this.el.logicProbeTip) this.el.logicProbeTip.hidden = true;
     });
 
-    // Keyboard shortcuts: Esc closes modal / cancels wire start / probe; Ctrl/Cmd+Z triggers undo
     window.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Escape' && this.el.aboutModal && !this.el.aboutModal.hidden) {
-        this._closeAboutModal?.();
+      if (ev.defaultPrevented || ev.isComposing) return;
+      const key = ev.key.toLowerCase();
+      if (!this.el.aboutModal.hidden) {
+        if (key === 'escape') this._closeAboutModal();
         return;
       }
-      const tag = ev.target?.tagName;
-      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-      if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'z') {
+      if (ev.target?.matches?.('input, select, textarea, [contenteditable]') || ev.altKey) return;
+      if (ev.metaKey || ev.ctrlKey) {
+        if (key !== 'z' && key !== 'y') return;
         ev.preventDefault();
-        this.undo();
-      } else if (ev.key === 'Escape') {
-        if (this.wireStartHoleId) {
-          this.wireStartHoleId = null;
-          this.boardView.wireStartHoleId = null;
-          this._renderBoard();
-          this._updateWireHint();
-        } else if (this.probeToolActive) {
-          this.toggleProbeTool(false);
-        }
+        if (key === 'y' || ev.shiftKey) this.redo();
+        else this.undo();
+        return;
+      }
+      if (ev.repeat) return;
+      if (key === 'escape') {
+        const pop = document.getElementById('zoom-more-pop');
+        if (!pop.hidden) document.getElementById('btn-more-zoom').click();
+        else if (this.focusMode) this.setFocusMode(false);
+        else if (this.wireStartHoleId) this.setTool('wire');
+        else if (this.probeToolActive || !this.wiringLocked) this.setTool('browse');
+        else if (this.drawerOpen) this.setDrawerOpen(false);
+      } else if (key === 'f') this.setFocusMode(!this.focusMode);
+      else if (key === ' ') {
+        if (ev.target?.closest?.('button, a, summary')) return;
+        ev.preventDefault();
+        this.setPaused(!this.paused);
+      } else if (!this.focusMode) {
+        if (key === 'v') this.setTool('browse');
+        if (key === 'p') this.el.btnProbeTool.click();
+        if (key === 'w') this.el.btnLockWiring.click();
+        if (key === 'd') this.toggleDrawer();
+        if (key === 'r') document.getElementById('btn-rulers-toggle').click();
+        if (key === '0') this.boardView.setZoomMode('wide');
       }
     });
   }
@@ -497,6 +525,9 @@ export class App {
     const sponsorSub = String(SITE_CONFIG.sponsorSub || '纯自愿，所有功能完全免费').trim();
     const announcement = SITE_CONFIG.announcement || {};
     const hasExternalInfo = Boolean(safeGithubUrl || sponsorQrSrc);
+    const github = document.getElementById('github');
+    github.hidden = !safeGithubUrl;
+    github.href = safeGithubUrl;
     const enabled = announcement.enabled !== false || hasExternalInfo;
     if (!enabled) {
       if (this.el.btnOpenAbout) this.el.btnOpenAbout.hidden = true;
@@ -505,7 +536,7 @@ export class App {
 
     if (this.el.btnOpenAbout) {
       this.el.btnOpenAbout.hidden = false;
-      this.el.btnOpenAbout.textContent = sponsorQrSrc ? '公告·赞赏' : '公告';
+      this.el.aboutDontShow.closest('label').hidden = announcement.autoOpen === false;
     }
     if (this.el.aboutModalTitle && SITE_CONFIG.sponsorTitle) {
       this.el.aboutModalTitle.textContent = SITE_CONFIG.sponsorTitle;
@@ -604,18 +635,25 @@ export class App {
       }
     };
 
+    const shell = document.querySelector('.app-shell');
+    let previousFocus;
     const openModal = () => {
+      previousFocus = document.activeElement;
+      shell.inert = true;
       if (this.el.aboutDontShow) {
         this.el.aboutDontShow.checked = isDismissed();
       }
-      if (this.el.aboutModal) this.el.aboutModal.hidden = false;
+      this.el.aboutModal.hidden = false;
+      this.el.btnCloseAbout.focus();
     };
 
     const closeModal = () => {
       if (this.el.aboutDontShow) {
         persistDismissed(Boolean(this.el.aboutDontShow.checked));
       }
-      if (this.el.aboutModal) this.el.aboutModal.hidden = true;
+      this.el.aboutModal.hidden = true;
+      shell.inert = false;
+      previousFocus?.focus();
     };
 
     this._closeAboutModal = closeModal;
@@ -638,7 +676,7 @@ export class App {
     this.sim.propagateDigital(this.lastAnalysis, false, true);
     this.boardView.updateLiveVisuals(this.sim);
     this._updateReadoutAndScope();
-    if (toastMsg) this.showToast(toastMsg);
+    if (toastMsg) this.showToast(this.paused ? '已置数，点「单步」逐拍观察，或继续走时' : toastMsg);
   }
 
   _pickScopeChannel(ev) {
@@ -657,94 +695,93 @@ export class App {
     return LOGIC_CHANNELS[idx] || null;
   }
 
-  _pushUndo(label) {
-    this.undoStack.push({
+  _snapshot(label) {
+    return {
       label,
       wires: this.wires.map((w) => ({ ...w })),
       components: this.components.map((c) => ({ ...c })),
       currentStep: this.currentStep,
       maxStep: this.maxStep,
       selectedModule: this.selectedModule,
-    });
-    if (this.undoStack.length > MAX_UNDO) {
-      this.undoStack.shift();
-    }
+    };
+  }
+
+  _pushUndo(label) {
+    this.undoStack.push(this._snapshot(label));
+    if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
+    this.redoStack.length = 0;
     this._updateUndoButton();
   }
 
-  undo() {
-    const snap = this.undoStack.pop();
-    if (!snap) {
-      this.showToast('没有可撤销的操作');
-      return;
-    }
-    this.wires = snap.wires;
-    this.components = snap.components;
-    this.currentStep = snap.currentStep;
-    this.maxStep = snap.maxStep;
-    this.selectedModule = snap.selectedModule;
-    this.wireStartHoleId = null;
-    this.boardView.wireStartHoleId = null;
+  _restoreHistory(from, to, verb) {
+    const snap = from.pop();
+    if (!snap) return;
+    to.push(this._snapshot(snap.label));
+    const { label, ...state } = snap;
+    Object.assign(this, state);
+    this.wireStartHoleId = this.boardView.wireStartHoleId = null;
     this.reanalyzeAndRender();
     this._updateAllUI();
-    this.showToast(`已撤销：${snap.label}`);
+    this.showToast(`已${verb}：${label}`);
+  }
+
+  undo() {
+    this._restoreHistory(this.undoStack, this.redoStack, '撤销');
+  }
+
+  redo() {
+    this._restoreHistory(this.redoStack, this.undoStack, '重做');
   }
 
   setMode(mode) {
     if (mode !== 'guide' && mode !== 'free') return;
     this.mode = mode;
-    if (mode === 'free') {
-      this.showToast('已切到自由模式，解锁改线后可自由插拔元件和导线');
-    } else {
-      this.showToast(`已切回分步搭建（第 ${this.currentStep}/${MAX_STEP} 步）`);
-    }
-    this._renderBoard();
+    this.setTool('browse');
+    this.setActiveTab(mode === 'guide' ? 'guide' : 'scope');
     this._updateAllUI();
   }
 
   togglePower() {
     this.powerOn = !this.powerOn;
-    this.reanalyzeAndRender({ resetVerify: false });
+    this.reanalyzeAndRender();
     this._updateAllUI();
     this.showToast(this.powerOn ? '+5V 直流电源已接通' : '+5V 直流电源已断开');
   }
 
-  toggleWiringLock() {
-    this.wiringLocked = !this.wiringLocked;
-    this.wireStartHoleId = null;
-    this.boardView.wireStartHoleId = null;
+  setTool(tool) {
+    // Only one tool may handle a board click. Always drop unfinished wires.
+    this.wiringLocked = tool !== 'wire';
+    this.probeToolActive = tool === 'probe';
+    this.wireStartHoleId = this.boardView.wireStartHoleId = null;
+    this.el.logicProbeTip.hidden = true;
+    this.boardView.setHoverTarget(null, this.lastAnalysis);
+    this._handleHoverText(null);
     this._renderBoard();
     this._updateToolbar();
     this._updateWireHint();
-    this.showToast(
-      this.wiringLocked
-        ? '已锁定画布，防误触改线'
-        : '已解锁改线：点两孔连线，点导线可拆除，点电容/LED 可翻极性'
-    );
   }
 
-  toggleProbeTool(forceState) {
-    this.probeToolActive = forceState !== undefined ? Boolean(forceState) : !this.probeToolActive;
-    if (this.probeToolActive) {
-      this.wireStartHoleId = null;
-      this.boardView.wireStartHoleId = null;
-      this._renderBoard();
-      this._updateWireHint();
-      if (this.el.hoverInfo && !this.hoverHole) {
-        this.el.hoverInfo.textContent = '逻辑笔已开启，悬停插孔或芯片引脚测电平';
-        this.el.hoverInfo.classList.remove('is-idle');
-      }
-      this.showToast('逻辑笔已开启，悬停孔位或引脚看实时电平');
-    } else {
-      if (this.el.logicProbeTip) {
-        this.el.logicProbeTip.hidden = true;
-      }
-      if (this.el.hoverInfo && !this.hoverHole && !this.hoverInfoText) {
-        this.el.hoverInfo.textContent = '';
-        this.el.hoverInfo.classList.add('is-idle');
-      }
-    }
+  setPaused(paused) {
+    this.paused = paused;
+    this._lastFrameTime = null;
+    this.el.btnPause.querySelector('use').setAttribute('href', paused ? '#i-play' : '#i-pause');
+    this.el.btnPause.querySelector('span').textContent = paused ? '继续' : '暂停';
+    this.el.btnPause.title = paused ? '继续走时（空格）' : '暂停走时（空格）';
+    this.el.btnPause.classList.toggle('primary', paused);
     this._updateToolbar();
+  }
+
+  setFocusMode(on) {
+    if (this.focusMode === on) return;
+    this.focusMode = on;
+    document.body.classList.toggle('focus-mode', on);
+    if (on) {
+      this.setTool('browse');
+      document.getElementById('exit-focus').focus({ preventScroll: true });
+    } else {
+      this.el.btnFocus.focus({ preventScroll: true });
+      this._updateDrawerContent();
+    }
   }
 
   setDrawerOpen(open) {
@@ -752,7 +789,8 @@ export class App {
     this.el.drawer?.classList.toggle('is-open', this.drawerOpen);
     document.body.classList.toggle('drawer-open', this.drawerOpen);
     this.el.btnDebugDrawer?.classList.toggle('active', this.drawerOpen);
-    window.dispatchEvent(new CustomEvent('uib68:drawer-toggle', { detail: { open: this.drawerOpen } }));
+    this.el.btnDebugDrawer.setAttribute('aria-expanded', String(this.drawerOpen));
+    if (!open && this.el.drawer.contains(document.activeElement)) this.el.btnDebugDrawer.focus();
     if (this.drawerOpen) {
       this._updateDrawerContent();
     }
@@ -764,10 +802,18 @@ export class App {
 
   setActiveTab(tab) {
     if (!tab) return;
+    if (this.focusMode) this.setFocusMode(false);
+    if (tab === 'guide' && this.mode !== 'guide') {
+      this.mode = 'guide';
+      this.setTool('browse');
+    }
+    this.el.drawerBody.scrollTop = 0;
     this.activeTab = tab;
     if (!this.drawerOpen) this.setDrawerOpen(true);
     for (const btn of this.el.tabButtons) {
       btn.classList.toggle('active', btn.dataset.tab === tab);
+      btn.setAttribute('aria-selected', String(btn.dataset.tab === tab));
+      btn.tabIndex = btn.dataset.tab === tab ? 0 : -1;
     }
     for (const pane of this.el.tabPanes) {
       pane.classList.toggle('active', pane.dataset.pane === tab);
@@ -794,7 +840,8 @@ export class App {
   }
 
   goToStep(stepNum) {
-    const target = Math.max(1, Math.min(MAX_STEP, Number(stepNum) || 1));
+    const target = Math.max(1, Math.min(MAX_STEP, Math.trunc(Number(stepNum)) || 1));
+    this.el.drawerBody.scrollTop = 0;
     this.currentStep = target;
     const stepMeta = STEPS.find((s) => s.id === target);
     if (stepMeta) {
@@ -812,7 +859,8 @@ export class App {
   }
 
   applyStep(stepNum) {
-    const target = Math.max(1, Math.min(MAX_STEP, Number(stepNum) || 1));
+    const target = Math.max(1, Math.min(MAX_STEP, Math.trunc(Number(stepNum)) || 1));
+    if (!this._missingThrough(target)) return;
     this._pushUndo(`装入第 ${target} 步`);
     this.currentStep = target;
     if (target > this.maxStep) this.maxStep = target;
@@ -835,28 +883,34 @@ export class App {
     this.showToast(`已装入第 ${target} 步（含前置步骤）`);
   }
 
+  _missingThrough(step) {
+    return this.components.some(c => c.step <= step && !c.enabled)
+      || this.wires.some(w => !w.isCustom && w.step <= step && !w.enabled);
+  }
+
   applyAndNextStep() {
-    this.applyStep(this.currentStep);
-    if (this.currentStep < MAX_STEP) {
-      this.goToStep(this.currentStep + 1);
-    } else {
-      this.showToast('全部 30 步已安装完毕！');
-    }
+    if (this._missingThrough(this.currentStep)) this.applyStep(this.currentStep);
+    this.maxStep = Math.max(this.maxStep, this.currentStep);
+    if (this.currentStep < MAX_STEP) this.goToStep(this.currentStep + 1);
+    else this.runModuleVerify(true);
   }
 
   installAll() {
-    this._pushUndo('一键装入全部 30 步');
+    if (this._missingThrough(MAX_STEP)) this._pushUndo('一键装入全部 30 步');
     this.currentStep = MAX_STEP;
     this.maxStep = MAX_STEP;
     this.selectedModule = 7;
+    this.wireStartHoleId = this.boardView.wireStartHoleId = null;
     this._syncPresetEnableStateToStep(MAX_STEP);
     this.reanalyzeAndRender();
     this.boardView.setZoomMode('wide');
     this._updateAllUI();
-    this.showToast('已一键装入全板 14 芯片 + 289 条标准导线');
+    this.showToast('标准电路已装入，保留手动接线');
   }
 
   resetToStepOne() {
+    this.setTool('browse');
+    this.el.drawerBody.scrollTop = 0;
     this._pushUndo('清空并回到第 1 步');
     const fresh = cloneInitialState();
     this.components = fresh.components;
@@ -865,8 +919,6 @@ export class App {
     this.maxStep = 0;
     this.selectedModule = 1;
     this._syncPresetEnableStateToStep(0);
-    this.wireStartHoleId = null;
-    this.boardView.wireStartHoleId = null;
     this.reanalyzeAndRender();
     this.boardView.focusStep(1, {
       components: this.components,
@@ -875,23 +927,38 @@ export class App {
       animated: true,
     });
     this._updateAllUI();
-    this.showToast('面包板已清空至第 1 步待装状态');
+    this.showToast('回到第 1 步，可点「撤销」恢复原接线');
   }
 
-  runModuleVerify() {
-    const res = verifyModule(this.selectedModule, {
+  runModuleVerify(wholeBoard = false) {
+    const state = {
       wires: this.wires,
       components: this.components,
       powerOn: this.powerOn,
       analysis: this.lastAnalysis,
-    });
-    this.verifyResult = res;
+    };
+    const modules = wholeBoard ? MODULES : [MODULES[this.selectedModule - 1]];
+    const results = modules.map(mod => verifyModule(mod.id, state));
+    const failed = results.filter(result => !result.passed);
+    const label = wholeBoard ? '全板 7 个模块' : `模块 ${this.selectedModule}`;
+    this.verifyResult = wholeBoard ? {
+      passed: failed.length === 0,
+      statusKind: failed.length ? 'fail' : 'ok',
+      headline: failed.length ? `${failed.length} 个模块未通过，请检查下列项目` : '全板 7 个模块均已通过验收',
+      checks: results.map(result => {
+        const problem = result.checks.find(check => check.state !== 'pass');
+        return {
+          label: result.moduleTitle,
+          state: problem?.state || 'pass',
+          detail: problem?.detail || `${result.checks.length} 项检查通过`,
+          fixStep: result.firstFixStep,
+        };
+      }),
+    } : results[0];
     this._renderVerifyResult();
-    if (res.passed) {
-      this.showToast(`模块 ${this.selectedModule} 验收通过`);
-    } else {
-      this.showToast(`模块 ${this.selectedModule} 存在异常，请查看核验项`, 'warn');
-    }
+    this.el.guideVerifyResult.scrollIntoView({ block: 'nearest' });
+    if (failed.length) this.showToast('验收发现异常，点击定位查看接线', 'warn');
+    else this.showToast(`${label}验收通过`);
   }
 
   _handleObserveAction(actionId) {
@@ -969,7 +1036,7 @@ export class App {
       return;
     }
     if (this.wiringLocked) {
-      this.showToast('画布已锁定，先点顶栏「改线已锁」解锁后再连线', 'warn');
+      this.showToast('使用「接线」连接两孔，或用「逻辑笔」测量电平');
       return;
     }
     if (!this.wireStartHoleId) {
@@ -1035,8 +1102,13 @@ export class App {
   }
 
   _handleToggleWire(wireId) {
+    if (this.probeToolActive) {
+      const wire = this.wires.find(w => w.id === wireId);
+      if (wire) this._handleClickHole(wire.from);
+      return;
+    }
     if (this.wiringLocked) {
-      this.showToast('画布已锁定，先点顶栏「改线已锁」解锁后再改线', 'warn');
+      this.showToast('使用「接线」工具可以拔除导线');
       return;
     }
     const wire = this.wires.find((w) => w.id === wireId);
@@ -1056,7 +1128,7 @@ export class App {
 
   _handleToggleComponent(compId) {
     if (this.wiringLocked) {
-      this.showToast('画布已锁定，解锁改线后才能拆装元件', 'warn');
+      this.showToast('切换到「接线」工具后可拆装元件');
       return;
     }
     const comp = this.components.find((c) => c.id === compId);
@@ -1070,7 +1142,7 @@ export class App {
 
   _handleFlipComponent(compId) {
     if (this.wiringLocked) {
-      this.showToast('解锁改线后点击电解电容或 LED 可翻转正负极性', 'warn');
+      this.showToast('切换到「接线」后可翻转电容或 LED 极性', 'warn');
       return;
     }
     const comp = this.components.find((c) => c.id === compId);
@@ -1173,15 +1245,15 @@ export class App {
     if (!tip) return;
     tip.hidden = false;
     tip.className = `logic-probe-tip is-${info.cls}`;
-    tip.innerHTML = `<span class="probe-hole">${escapeHtml(holeId)}</span><strong class="probe-level">${escapeHtml(info.badge)}</strong><span class="probe-desc">${escapeHtml(info.summary)}</span>`;
+    updateMarkup(tip, `<span class="probe-hole">${escapeHtml(holeId)}</span><strong class="probe-level">${escapeHtml(info.badge)}</strong><span class="probe-desc">${escapeHtml(info.summary)}</span>`);
   }
 
   _positionProbeTip(clientX, clientY) {
     const tip = this.el.logicProbeTip;
     if (!tip || !this.probeToolActive || tip.hidden) return;
     const pad = 16;
-    const x = Math.min(window.innerWidth - 220, clientX + pad);
-    const y = Math.min(window.innerHeight - 80, clientY + pad);
+    const x = Math.min(window.innerWidth - tip.offsetWidth - 8, clientX + pad);
+    const y = Math.min(window.innerHeight - tip.offsetHeight - 8, clientY + pad);
     tip.style.left = `${Math.max(8, x)}px`;
     tip.style.top = `${Math.max(54, y)}px`;
   }
@@ -1203,7 +1275,8 @@ export class App {
       maxStep: this.maxStep,
       mode: this.mode,
       powerOn: this.powerOn,
-      wireToolActive: !this.wiringLocked && !this.probeToolActive,
+      wireToolActive: !this.wiringLocked,
+      probeToolActive: this.probeToolActive,
       wiringLocked: this.wiringLocked,
       highlightCurrentStep: this.mode === 'guide',
     });
@@ -1216,7 +1289,7 @@ export class App {
       this._lastFrameTime = ts;
 
       if (this.lastAnalysis) {
-        let remDt = Math.min(20, rawDt * this.speedMultiplier);
+        let remDt = this.paused ? 0 : Math.min(20, rawDt * this.speedMultiplier);
         while (remDt > 0.0001) {
           const chunk = Math.min(3.5, remDt);
           this.sim.step(chunk, this.lastAnalysis);
@@ -1226,7 +1299,10 @@ export class App {
 
         this._uiTick += 1;
         this._updateReadoutAndScope();
-        if (this.drawerOpen && this.activeTab === 'pinout' && this._uiTick % 8 === 0) {
+        if (this.probeToolActive && this.hoverHole && !this.el.logicProbeTip.hidden && this._uiTick % 3 === 0) {
+          this._updateProbeTip(this.hoverHole.id, this._describeHoleSignal(this.hoverHole.id));
+        }
+        if (this.drawerOpen && !this.focusMode && this.activeTab === 'pinout' && this._uiTick % 8 === 0) {
           this._renderPinoutWidget();
         }
       }
@@ -1247,28 +1323,30 @@ export class App {
   _updateUndoButton() {
     if (!this.el.btnUndo) return;
     this.el.btnUndo.disabled = this.undoStack.length === 0;
+    this.el.btnRedo.disabled = this.redoStack.length === 0;
     const top = this.undoStack[this.undoStack.length - 1];
     this.el.btnUndo.title = top ? `撤销：${top.label} (Ctrl+Z)` : '暂无可撤销操作';
   }
 
   _updateToolbar() {
-    this.el.btnModeGuide?.classList.toggle('active', this.mode === 'guide');
-    this.el.btnModeFree?.classList.toggle('active', this.mode === 'free');
-    this.el.btnProbeTool?.classList.toggle('active', this.probeToolActive);
-
-    for (const btn of document.querySelectorAll('.js-lock-wiring')) {
-      btn.classList.toggle('active', !this.wiringLocked);
-      btn.textContent = this.wiringLocked ? '改线已锁' : '改线已开';
-      btn.title = this.wiringLocked
-        ? '点击解锁后可手动插线/拆线/翻转极性'
-        : '点击锁定画布防止误修改连线';
+    const { btnModeGuide, btnModeFree, btnBrowse, btnLockWiring, btnProbeTool, btnPower } = this.el;
+    for (const [btn, active] of [
+      [btnModeGuide, this.mode === 'guide'], [btnModeFree, this.mode === 'free'],
+      [btnBrowse, this.wiringLocked && !this.probeToolActive], [btnLockWiring, !this.wiringLocked],
+      [btnProbeTool, this.probeToolActive],
+    ]) {
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
     }
-
-    if (this.el.btnPower) {
-      this.el.btnPower.classList.toggle('is-on', this.powerOn);
-      this.el.btnPower.classList.toggle('is-off', !this.powerOn);
-      this.el.btnPower.textContent = this.powerOn ? '电源 ON' : '电源 OFF';
-    }
+    btnPower.classList.toggle('is-on', this.powerOn);
+    btnPower.setAttribute('aria-pressed', String(this.powerOn));
+    btnPower.querySelector('span').textContent = this.powerOn ? '已通电' : '已断电';
+    this.el.clockState.textContent = !this.powerOn ? '电源关闭' : this.paused ? '已暂停' : '实时读数';
+    this.el.chipCount.textContent = this.components.filter(c => c.kind === 'ic' && c.enabled).length + ' 颗芯片';
+    this.el.wireCount.textContent = this.wires.filter(w => w.enabled).length + ' 条导线';
+    this.el.hoverInfo.dataset.hint = this.probeToolActive ? '点击导线、插孔或芯片引脚测量电平'
+      : !this.wiringLocked ? '点两孔连线 · 点导线拔除 · Esc 取消'
+      : '滚轮缩放 · 拖动平移 · 点击芯片查看引脚';
 
     if (this.el.badgeStatus && this.lastAnalysis) {
       const a = this.lastAnalysis;
@@ -1290,36 +1368,20 @@ export class App {
 
   _updateHud() {
     if (!this.el.hud) return;
-    const showHud = this.mode === 'guide';
-    this.el.hud.hidden = !showHud;
-    if (!showHud) return;
-
-    const stepObj = STEPS.find((s) => s.id === this.currentStep) || STEPS[0];
-    const stepWires = this.wires.filter((w) => !w.isCustom && w.step === stepObj.id);
-    const stepComps = this.components.filter((c) => c.step === stepObj.id);
-    const missingW = stepWires.filter((w) => !w.enabled).length;
-    const missingC = stepComps.filter((c) => !c.enabled).length;
-
-    if (this.el.hudBadge) {
-      this.el.hudBadge.textContent = `第 ${stepObj.id} / ${MAX_STEP} 步`;
-    }
-    if (this.el.hudTitle) {
-      this.el.hudTitle.textContent = stepObj.title;
-    }
-    if (this.el.hudDesc) {
-      this.el.hudDesc.textContent = stepObj.desc;
-    }
-    if (this.el.hudStepMeta) {
-      if (stepWires.length === 0 && stepComps.length === 0) {
-        this.el.hudStepMeta.innerHTML = `<span class="meta-pill is-done">调试/验收步骤</span>`;
-      } else if (missingW === 0 && missingC === 0) {
-        this.el.hudStepMeta.innerHTML = `<span class="meta-pill is-done">本步 ${stepComps.length} 器件 · ${stepWires.length} 导线已到位</span>`;
-      } else {
-        this.el.hudStepMeta.innerHTML = `<span class="meta-pill is-todo">待装：${missingC} 器件 · ${missingW} 导线</span>`;
-      }
-    }
-    if (this.el.hudPrev) this.el.hudPrev.disabled = this.currentStep <= 1;
-    if (this.el.hudNext) this.el.hudNext.textContent = this.currentStep < MAX_STEP ? '下一步' : '完成';
+    const step = STEPS[this.currentStep - 1];
+    const missing = this._missingThrough(this.currentStep);
+    const last = this.currentStep === MAX_STEP;
+    const { hudBadge, hudTitle, hudDesc, hudStepMeta, hudPrev, hudApply, hudNext } = this.el;
+    this.el.stepSelect.value = String(step.id);
+    hudBadge.textContent = `第 ${this.currentStep} 步`;
+    hudTitle.textContent = step.title;
+    hudDesc.textContent = step.desc;
+    hudStepMeta.textContent = missing ? '待装入' : '已装入';
+    hudStepMeta.classList.toggle('pending', missing);
+    hudPrev.disabled = this.currentStep === 1;
+    hudApply.hidden = !missing;
+    hudNext.textContent = last ? (missing ? '装入并验收' : '全板验收') : (missing ? '装入并继续' : '下一步');
+    this.el.hudAll.disabled = last && !missing;
   }
 
   _updateReadoutAndScope() {
@@ -1334,19 +1396,20 @@ export class App {
     const powered = this.powerOn && !a.vccGndShort;
     const hours = powered ? `${dispFmt('L_DISP_HT')}${dispFmt('L_DISP_HU')}` : '--';
     const minutes = powered ? `${dispFmt('DISP_MT')}${dispFmt('DISP_MU')}` : '--';
-    const seconds = powered && a.pST && a.pSU
+    const seconds = powered && a.pST.ok && a.pSU.ok
       ? `${this.sim.regs.M_163_ST}${this.sim.regs.M_163_SU}`
       : '--';
     updateText(this.el.readoutHH, hours);
     updateText(this.el.readoutMM, minutes);
     updateText(this.el.readoutSS, seconds);
+    this.drawReadout(hours + minutes + seconds);
 
     if (this.el.panelLedDot) {
       const secLit = powered && this.sim.ledBrightness > 0.5;
       this.el.panelLedDot.classList.toggle('lit', secLit);
     }
 
-    if (this.el.scopeCanvas && this.drawerOpen && this.activeTab === 'scope') {
+    if (this.el.scopeCanvas && this.drawerOpen && !this.focusMode && this.activeTab === 'scope') {
       renderScope(this.el.scopeCanvas, this.sim, a, this.scopeMode, {
         activeChannelKey: this.activeScopeChKey,
       });
@@ -1432,22 +1495,27 @@ export class App {
   }
 
   _renderGuideTab() {
-    if (this.el.guideModulePills) {
-      for (const btn of this.el.guideModulePills.querySelectorAll('.mod-pill')) {
-        btn.classList.toggle('active', Number(btn.dataset.module) === this.selectedModule);
-      }
+    const missing = new Set([...this.components, ...this.wires]
+      .filter(item => !item.isCustom && !item.enabled).map(item => item.step));
+    const installed = STEPS.map(s => !missing.has(s.id) &&
+      (s.id <= this.maxStep || (s.id <= this.currentStep && !this._missingThrough(s.id))));
+    const count = installed.filter(Boolean).length;
+    this.el.progressLabel.innerHTML = `<strong>${count}</strong> / ${MAX_STEP} 步`;
+    for (const btn of this.el.guideModulePills.children) {
+      const mod = MODULES[Number(btn.dataset.module) - 1];
+      const active = mod.id === this.selectedModule;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-current', String(active));
+      btn.classList.toggle('done', installed.slice(mod.range[0] - 1, mod.range[1]).every(Boolean));
     }
-
-    const activeMod = MODULES.find((m) => m.id === this.selectedModule) || MODULES[0];
-    if (this.el.guideStepsStrip) {
-      for (const btn of this.el.guideStepsStrip.querySelectorAll('.step-pill')) {
-        const sId = Number(btn.dataset.step);
-        const sMod = Number(btn.dataset.mod);
-        btn.classList.toggle('active', sId === this.currentStep);
-        btn.classList.toggle('in-module', sMod === this.selectedModule);
-        btn.classList.toggle('installed', sId <= this.maxStep);
-      }
+    for (const btn of this.el.guideStepsStrip.children) {
+      const id = Number(btn.dataset.step);
+      const active = id === this.currentStep;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-current', active ? 'step' : 'false');
+      btn.classList.toggle('installed', installed[id - 1]);
     }
+    const activeMod = MODULES[this.selectedModule - 1];
 
     this._renderVerifyResult();
     this._renderObserveGuide(activeMod);
@@ -1457,8 +1525,7 @@ export class App {
   _renderVerifyResult() {
     if (!this.el.guideVerifyResult) return;
     if (!this.verifyResult) {
-      this.el.guideVerifyResult.innerHTML =
-        `<div class="verify-placeholder">点击上方「检验当前板块」检查第 ${this.selectedModule} 板块接线完整度与实时功能信号。</div>`;
+      this.el.guideVerifyResult.replaceChildren();
       return;
     }
     const r = this.verifyResult;
@@ -1471,7 +1538,7 @@ export class App {
             <p>${escapeHtml(c.detail)}</p>
           </div>
           ${
-            c.fixStep
+            c.fixStep && c.state !== 'pass'
               ? `<button type="button" class="btn-mini" data-fix-step="${c.fixStep}">定位第 ${c.fixStep} 步</button>`
               : ''
           }
@@ -1557,11 +1624,6 @@ export class App {
       : '<div class="bom-empty">本步为现象调试与整板验收步骤</div>';
 
     this.el.guideStepDetail.innerHTML = `
-      <div class="step-detail-head">
-        <span class="step-badge">第 ${stepObj.id} / ${MAX_STEP} 步</span>
-        <h4>${escapeHtml(stepObj.title)}</h4>
-      </div>
-      <p class="step-desc">${escapeHtml(stepObj.desc)}</p>
       ${stepObj.tip ? `<div class="step-tip">提示：${escapeHtml(stepObj.tip)}</div>` : ''}
       <div class="bom-block">
         <div class="bom-title">本步器件 (${stepComps.length})</div>

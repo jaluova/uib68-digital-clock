@@ -12,7 +12,7 @@ export const MODULE_OBSERVE_GUIDES = {
     subtitle: '看右底秒闪 LED 与 555 RC 充放电锯齿波',
     checks: [
       {
-        title: '看右底红色 LED（及顶栏 1Hz 指示灯）',
+        title: '看右底红色 LED（及面板 1Hz 指示灯）',
         detail: '通电后应按约 1 秒周期规律明暗闪烁（亮约 0.6s、灭约 0.4s）。',
       },
       {
@@ -196,7 +196,7 @@ export function verifyModule(moduleId, state) {
     checks.push({
       label: '实验台主电源 V1 (+5V)',
       state: 'fail',
-      detail: '电源当前处于 OFF 关闭状态，请先开启右上角 V1 (+5.0V ON) 再验收。',
+      detail: '电源当前处于 OFF 关闭状态，请先点击顶栏电源按钮再验收。',
       action: 'power-on',
     });
   } else if (analysis.vccGndShort) {

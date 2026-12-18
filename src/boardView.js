@@ -65,6 +65,9 @@ function el(tag, attrs = {}, parent = null) {
 export class BoardView {
   constructor(svgEl, holes, handlers) {
     this.svg = svgEl;
+    const { x, y, width, height } = svgEl.viewBox.baseVal;
+    this.bounds = { x, y, w: width, h: height };
+    this.home = svgEl.getAttribute('viewBox');
     this.holes = holes;
     this.handlers = handlers;
     this.zoomMode = 'wide';
@@ -112,7 +115,7 @@ export class BoardView {
     const parts = [];
     const shadeParts = [];
     for (const [, hole] of this.holes.entries()) {
-      if (hole.kind === 'post' || hole.kind === 'probe') continue;
+      if (hole.kind === 'probe') continue;
       const cx = Math.floor(hole.x / 18);
       const cy = Math.floor(hole.y / 18);
       const gk = `${cx},${cy}`;
@@ -122,6 +125,7 @@ export class BoardView {
         this.holeSpatialGrid.set(gk, bucket);
       }
       bucket.push(hole);
+      if (hole.kind === 'post') continue;
       const hx = (hole.x - 2.9).toFixed(1);
       const hy = (hole.y - 2.9).toFixed(1);
       parts.push(`M${hx} ${hy}h5.8v5.8h-5.8Z`);
@@ -140,7 +144,9 @@ export class BoardView {
         if (!bucket) continue;
         for (let i = 0; i < bucket.length; i++) {
           const h = bucket[i];
-          if (Math.abs(wx - h.x) <= 5.5 && Math.abs(wy - h.y) <= 5.5) {
+          // Each hole owns half the pitch on either side, including fractional pixels on small screens.
+          const radius = h.kind === 'post' ? 17 : BOARD_LAYOUT.colPitch / 2;
+          if (Math.abs(wx - h.x) <= radius && Math.abs(wy - h.y) <= radius) {
             return h;
           }
         }
@@ -162,7 +168,7 @@ export class BoardView {
     }
     if (typeof this.svg.getBoundingClientRect === 'function') {
       const rect = this.svg.getBoundingClientRect();
-      const raw = this.svg.getAttribute('viewBox') || '0 0 2446 1682';
+      const raw = this.svg.getAttribute('viewBox') || this.home;
       const p = raw.trim().split(/\s+/).map(Number);
       if (p.length === 4 && rect.width > 0 && rect.height > 0) {
         const s = Math.min(rect.width / p[2], rect.height / p[3]);
@@ -184,13 +190,25 @@ export class BoardView {
     this.viewAnimRaf = null;
   }
 
+  markView(mode) {
+    if (this.zoomMode === mode && mode === 'custom') return;
+    this.zoomMode = mode;
+    for (const button of document.querySelectorAll('.zoom-btn[data-zoom]')) {
+      const selected = button.dataset.zoom === mode;
+      button.classList.toggle('active', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    }
+    document.getElementById('btn-more-zoom')?.classList.toggle('active',
+      ['555', 'sec', 'min', 'disp', 'hour-cnt', 'hour-disp'].includes(mode));
+  }
+
   setZoomMode(mode) {
     this.cancelViewTransition();
-    this.zoomMode = mode;
+    this.markView(mode);
     const boxes = {
-      wide: '0 0 2446 1682',
-      left: '0 0 1236 1682',
-      right: '1210 0 1236 1682',
+      wide: this.home,
+      left: '14 440 1220 1200',
+      right: '1214 440 1220 1200',
       bridge: '860 440 760 1160',
       'hour-cnt': '45 1170 1110 455',
       'hour-disp': '600 475 595 725',
@@ -205,17 +223,16 @@ export class BoardView {
 
   getPresetBoxObj(mode) {
     const map = {
-      wide: { x: 0, y: 0, w: 2446, h: 1682 },
-      left: { x: 0, y: 0, w: 1236, h: 1682 },
-      right: { x: 1210, y: 0, w: 1236, h: 1682 },
+      wide: this.bounds,
+      left: { x: 0, y: 440, w: 1236, h: 1200 },
+      right: { x: 1210, y: 440, w: 1236, h: 1200 },
       bridge: { x: 860, y: 440, w: 760, h: 1160 },
     };
     return map[mode] || null;
   }
 
   getStepFocusWorldBox(stepNum, { components = [], wires = [], steps = [] } = {}) {
-    const BASE_W = 2446;
-    const BASE_H = 1682;
+    const { x: left, y: top, w: BASE_W, h: BASE_H } = this.bounds;
 
     const collectHoles = (predicateComp, predicateWire) => {
       const pts = [];
@@ -262,7 +279,7 @@ export class BoardView {
 
     if (pts.length === 0) {
       const st = steps[stepNum - 1];
-      return this.getPresetBoxObj(st?.zoom || 'wide') || { x: 0, y: 0, w: BASE_W, h: BASE_H };
+      return this.getPresetBoxObj(st?.zoom || 'wide') || this.bounds;
     }
 
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -276,7 +293,7 @@ export class BoardView {
     const rawW = Math.max(1, maxX - minX);
     const rawH = Math.max(1, maxY - minY);
     if (rawW > BASE_W * 0.68 && rawH > BASE_H * 0.68) {
-      return { x: 0, y: 0, w: BASE_W, h: BASE_H };
+      return this.bounds;
     }
 
     const padX = Math.max(90, rawW * 0.22);
@@ -287,17 +304,21 @@ export class BoardView {
     const cy = (minY + maxY) / 2;
     w = Math.min(BASE_W, w);
     h = Math.min(BASE_H, h);
-    const x = Math.max(0, Math.min(BASE_W - w, cx - w / 2));
-    const y = Math.max(0, Math.min(BASE_H - h, cy - h / 2));
+    const x = Math.max(left, Math.min(left + BASE_W - w, cx - w / 2));
+    const y = Math.max(top, Math.min(top + BASE_H - h, cy - h / 2));
     return { x, y, w, h };
   }
 
   focusStep(stepNum, { components = [], wires = [], steps = [], safeRect = null, animated = true } = {}) {
     this.cancelViewTransition();
-    const BASE_W = 2446;
-    const BASE_H = 1682;
+    const { x: left, y: top, w: BASE_W, h: BASE_H } = this.bounds;
     const worldBox = this.getStepFocusWorldBox(stepNum, { components, wires, steps });
 
+    if (worldBox.w === BASE_W && worldBox.h === BASE_H) {
+      this.setZoomMode('wide');
+      return;
+    }
+    this.markView('step');
     let target = { ...worldBox };
     if (typeof this.svg?.getBoundingClientRect === 'function') {
       const rect = this.svg.getBoundingClientRect();
@@ -323,8 +344,8 @@ export class BoardView {
         const extraRightWorld = Math.max(0, (rect.width - (safe.left + sw)) / scale);
         const extraTopWorld = Math.max(0, safe.top / scale);
         const extraBottomWorld = Math.max(0, (rect.height - (safe.top + sh)) / scale);
-        const cxClamped = Math.max(-extraLeftWorld, Math.min(BASE_W + extraRightWorld, vx + vw / 2));
-        const cyClamped = Math.max(-extraTopWorld, Math.min(BASE_H + extraBottomWorld, vy + vh / 2));
+        const cxClamped = Math.max(left - extraLeftWorld, Math.min(left + BASE_W + extraRightWorld, vx + vw / 2));
+        const cyClamped = Math.max(top - extraTopWorld, Math.min(top + BASE_H + extraBottomWorld, vy + vh / 2));
         vx = cxClamped - vw / 2;
         vy = cyClamped - vh / 2;
         target = { x: vx, y: vy, w: vw, h: vh };
@@ -342,7 +363,7 @@ export class BoardView {
     const rawCur = this.svg.getAttribute('viewBox');
     const parts = rawCur ? rawCur.trim().split(/\s+/).map(Number) : [];
     const canAnim =
-      animated &&
+      animated && !window.matchMedia('(prefers-reduced-motion: reduce)').matches &&
       typeof requestAnimationFrame === 'function' &&
       parts.length === 4 &&
       parts.every((n) => Number.isFinite(n) && n > -5000);
@@ -381,182 +402,79 @@ export class BoardView {
     const boardLeftX = 14;
     const boardRightX = BOARD_LAYOUT.boardRightX;
     const boardWidth = boardRightX - boardLeftX;
-    const boardHeight = BOARD_LAYOUT.boardBottomY - 10;
+    const boardTop = 288;
+    const boardHeight = BOARD_LAYOUT.boardBottomY - boardTop - 20;
 
-    // 1. 静态阳极哑光蓝机箱底板 + 矢量投影 + 右上排针插槽工艺细节
+    // 浅色金属壳与独立的白色塑料面包板。仅底板下方的轮廓使用模糊。
+    const defs = el('defs', {}, this.svg);
+    const gradient = (id, colors, x2 = 0) => {
+      const g = el('linearGradient', { id, x2, y2: 1 }, defs);
+      colors.forEach((color, i) => el('stop', {
+        offset: i / (colors.length - 1), 'stop-color': color,
+      }, g));
+    };
+    gradient('case-metal', ['#f8fafc', '#e1e6ec', '#ced5de', '#eef1f5'], .42);
+    gradient('edge-metal', ['#fafcfe', '#b4becb', '#8e99a8']);
+    gradient('plastic', ['#fff', '#fcfdff', '#f8f9fc', '#eef1f5']);
+    gradient('rail', ['#fff', '#f6f8fb', '#edf0f5']);
+    gradient('groove', ['#aeb6c1', '#d1d7df', '#dce0e7', '#e8ebef']);
+    gradient('dip', ['#495264', '#232c3c', '#161e2d']);
+    gradient('contact', ['#8995a6', '#fafcff', '#a2adbb', '#e5ebf2'], .55);
+    gradient('socket', ['#354051', '#192231', '#283143']);
+    gradient('glass', ['#40343d', '#1a121d', '#21121b'], .25);
+    const shadow = el('filter', { id: 'tray-shadow', x: '-5%', y: '-10%', width: '110%', height: '120%' }, defs);
+    el('feGaussianBlur', { stdDeviation: 19 }, shadow);
     const chassis = el('g', { id: 'chassis-layer' }, this.svg);
-    el('rect', { x: boardLeftX + 3, y: 19, width: boardWidth, height: boardHeight + 4, rx: 16, fill: 'rgba(16, 24, 40, 0.08)' }, chassis);
-    el('rect', { x: boardLeftX + 1.5, y: 15, width: boardWidth, height: boardHeight + 2, rx: 15, fill: 'rgba(16, 24, 40, 0.05)' }, chassis);
+    const frame = { x: boardLeftX, width: boardWidth, height: boardHeight, rx: 38 };
+    el('rect', { ...frame, y: boardTop + 22, fill: '#203451', opacity: .21, filter: 'url(#tray-shadow)' }, chassis);
+    el('rect', { ...frame, y: boardTop + 10, fill: 'url(#edge-metal)', stroke: '#909cab', 'stroke-width': 2 }, chassis);
+    el('rect', { ...frame, y: boardTop, fill: 'url(#case-metal)', stroke: '#aab5c3', 'stroke-width': 2 }, chassis);
     el('rect', {
-      x: boardLeftX,
-      y: 12,
-      width: boardWidth,
-      height: boardHeight,
-      rx: 14,
-      fill: '#223f72',
-      stroke: '#15294c',
-      'stroke-width': 2.6,
+      x: boardLeftX + 4, y: boardTop + 4, width: boardWidth - 8, height: boardHeight - 8,
+      rx: 34, stroke: 'white', 'stroke-width': 3, opacity: .88, fill: 'none',
     }, chassis);
 
-    el('line', {
-      x1: boardLeftX + 14,
-      y1: 14.2,
-      x2: boardRightX - 14,
-      y2: 14.2,
-      stroke: '#355896',
-      'stroke-width': 1.5,
-      'stroke-linecap': 'round',
-    }, chassis);
+    const silk = (x, y, text, size, spacing, color = '#49596f') => {
+      el('text', {
+        x, y, fill: color, 'text-anchor': 'middle', 'font-size': size,
+        'letter-spacing': spacing, 'font-weight': 650,
+      }, chassis).textContent = text;
+    };
 
-    el('line', {
-      x1: 32,
-      y1: 26,
-      x2: 1208,
-      y2: 26,
-      stroke: '#162c54',
-      'stroke-width': 3.5,
-      'stroke-linecap': 'round',
-    }, chassis);
-
-    el('text', {
-      x: 46,
-      y: 124,
-      fill: '#e6ebf3',
-      'font-size': '22.5',
-      'font-weight': '700',
-      'letter-spacing': '1.3',
-    }, chassis).textContent = '24H DIGITAL CLOCK BREADBOARD TRAINER';
-
-    el('rect', {
-      x: 590,
-      y: 204,
-      width: 470,
-      height: 152,
-      rx: 8,
-      fill: '#1b3460',
-      stroke: '#cbb57c',
-      'stroke-width': 1.8,
-    }, chassis);
-    el('rect', {
-      x: 596,
-      y: 210,
-      width: 458,
-      height: 140,
-      rx: 5,
-      fill: 'none',
-      stroke: 'rgba(203, 181, 124, 0.36)',
-      'stroke-width': 1,
-    }, chassis);
-    el('text', {
-      x: 700,
-      y: 282,
-      'text-anchor': 'middle',
-      fill: '#ccb57c',
-      'font-size': '50',
-      'font-weight': '800',
-      'letter-spacing': '-1.5',
-    }, chassis).textContent = '24H';
-    el('text', {
-      x: 700,
-      y: 314,
-      'text-anchor': 'middle',
-      fill: '#ccb57c',
-      'font-size': '14',
-      'font-weight': '700',
-      'letter-spacing': '1.4',
-    }, chassis).textContent = 'CLOCK LAB';
-    el('text', {
-      x: 916,
-      y: 268,
-      'text-anchor': 'middle',
-      fill: '#ccb57c',
-      'font-size': '23',
-      'font-weight': '600',
-    }, chassis).textContent = 'Dual-Board';
-    el('text', {
-      x: 916,
-      y: 314,
-      'text-anchor': 'middle',
-      fill: '#ccb57c',
-      'font-size': '30',
-      'font-weight': '750',
-      'letter-spacing': '1.1',
-    }, chassis).textContent = 'UIB-68';
-
-    el('rect', {
-      x: 1252,
-      y: 38,
-      width: 1148,
-      height: 332,
-      rx: 5,
-      fill: '#152a54',
-      stroke: '#0e1e3e',
-      'stroke-width': 2,
-    }, chassis);
-    el('rect', {
-      x: 1296,
-      y: 122,
-      width: 1060,
-      height: 164,
-      rx: 4,
-      fill: '#102142',
-      stroke: '#27447a',
-      'stroke-width': 1.2,
-    }, chassis);
-
-    const sockSlotParts = [];
-    const sockPinParts = [];
+    // 端子、仪器铭牌和 2×34 接插件共用一条轴线。
+    el('rect', { x: 52, y: 322, width: 334, height: 125, rx: 20, fill: '#fff', opacity: .8 }, chassis);
+    el('rect', { x: 52, y: 319, width: 334, height: 125, rx: 20, fill: '#e0e5eb', stroke: '#bdc6d1', 'stroke-width': 2 }, chassis);
+    el('path', { d: 'M429 333v94m3-94v94', stroke: '#c2cad5', 'stroke-width': 1.5 }, chassis);
+    el('path', { d: 'M486 391h20v-35h29v48h24v-28h25', stroke: '#225dd5', 'stroke-width': 9,
+      fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, chassis);
+    silk(736, 401, 'UIB-68', 61, -1, '#2d3c52');
+    silk(1086, 393, 'DIGITAL CLOCK', 30, 5, '#64758c');
+    const socket = { x: 1544, width: 820, height: 103, rx: 15 };
+    el('rect', { ...socket, y: 334, stroke: '#fff', 'stroke-width': 4, fill: '#fff' }, chassis);
+    el('rect', { ...socket, y: 330, stroke: '#9ba6b5', 'stroke-width': 2, fill: 'url(#edge-metal)' }, chassis);
+    el('rect', { x: 1609, y: 344, width: 690, height: 74, rx: 9, fill: 'url(#socket)', stroke: '#0c1522', 'stroke-width': 2 }, chassis);
+    const slots = [], pins = [];
     for (let i = 0; i < 34; i++) {
-      const sx = 1326 + i * 30;
-      for (const sy of [158, 224]) {
-        sockSlotParts.push(`M${sx - 6} ${sy - 7}h12v14h-12Z`);
-        sockPinParts.push(`M${sx - 2.2} ${sy - 2.2}h4.4v4.4h-4.4Z`);
+      const x = 1624 + 20 * i;
+      for (const y of [368, 393]) {
+        slots.push(`M${x - 6} ${y - 6}h12v12h-12Z`);
+        pins.push(`M${x - 2.5} ${y - 2.5}h5v5h-5Z`);
       }
     }
-    el('path', { d: sockSlotParts.join(''), fill: '#0b1730', stroke: '#1f3968', 'stroke-width': 0.8 }, chassis);
-    el('path', { d: sockPinParts.join(''), fill: '#87764f', opacity: '0.72' }, chassis);
-    for (const [scx, scy] of [
-      [1274, 60],
-      [2378, 60],
-      [1274, 348],
-      [2378, 348],
-    ]) {
-      el('circle', { cx: scx, cy: scy, r: 6.5, fill: '#1e3a6e', stroke: '#0c1a36', 'stroke-width': 1.2 }, chassis);
-      el('circle', { cx: scx, cy: scy, r: 2.8, fill: '#0c1a36' }, chassis);
+    el('path', { d: slots.join(''), fill: '#0d1420', stroke: '#515a69', 'stroke-width': .95 }, chassis);
+    el('path', { d: pins.join(''), fill: '#edc27e' }, chassis);
+
+    for (const x of [1576, 2332]) {
+      el('circle', { cx: x, cy: 381, r: 14, fill: 'url(#contact)', stroke: '#7e8b9a', 'stroke-width': 1.5 }, chassis);
+      el('path', { d: 'M-8 0h16M0 -8v16', transform: `translate(${x} 381) rotate(30)`, stroke: '#606a76', 'stroke-width': 3.5 }, chassis);
     }
 
-    el('text', {
-      x: 1826,
-      y: 416,
-      'text-anchor': 'middle',
-      fill: '#cbd5e1',
-      'font-size': '17.5',
-      'font-weight': '600',
-      'letter-spacing': '0.5',
-    }, chassis).textContent = '──────────────────  universal connector socket  ──────────────────';
+    for (const x of [38, 1230]) {
+      el('rect', { x, y: 479, width: 1190, height: 1136, rx: 9, fill: '#a3aebd', stroke: '#dce2eb', 'stroke-width': 2 }, chassis);
+    }
+    silk(618, 1642, 'L   /   HOURS', 16, 2);
+    silk(1828, 1642, 'R   /   MIN + SEC', 16, 2);
 
-    el('text', {
-      x: 1224,
-      y: 1654,
-      'text-anchor': 'middle',
-      fill: '#cbd5e1',
-      'font-size': '20.5',
-      'font-weight': '700',
-      'letter-spacing': '1.8',
-    }, chassis).textContent = 'DIGITAL LOGIC COURSE DESIGN SIMULATOR';
-
-    const seamX = (colToX(64, 'L') + colToX(1, 'R')) / 2;
-    el('line', {
-      x1: seamX,
-      y1: 484,
-      x2: seamX,
-      y2: 1608,
-      stroke: '#15294c',
-      'stroke-width': 3,
-      'stroke-dasharray': '6,4',
-    }, chassis);
-
-    // 2. 双半板暖米白塑料槽与刻度丝印 + 电源分割线
     const railStatusGroup = el('g', { id: 'rail-status-layer' }, this.svg);
     this._railSplitEls = [];
 
@@ -588,8 +506,8 @@ export class BoardView {
           width: stripWidth,
           height: 86,
           rx: 3,
-          fill: '#eae6de',
-          stroke: '#d3cdc0',
+          fill: 'url(#rail)',
+          stroke: '#c9d1dd',
           'stroke-width': 1.3,
         }, chassis);
         el('line', {
@@ -597,7 +515,7 @@ export class BoardView {
           y1: r.y + 52,
           x2: stripRight - 1,
           y2: r.y + 52,
-          stroke: '#c8c1b2',
+          stroke: '#96a1b2',
           'stroke-width': 1.4,
         }, chassis);
 
@@ -621,7 +539,7 @@ export class BoardView {
         }, chassis);
 
         if (r.isPower) {
-          el('text', { x: stripLeft - 24, y: r.y + 4, fill: '#cbd5e1', 'font-size': '8.5', 'font-weight': '700' }, chassis).textContent = `${idPrefix}${r.id}`;
+          el('text', { x: stripLeft - 24, y: r.y + 4, fill: '#435470', 'font-size': '8.5', 'font-weight': '700' }, chassis).textContent = `${idPrefix}${r.id}`;
           el('text', { x: colToX(62, halfKey) + 12, y: r.y + 4, fill: '#57534e', 'font-size': '8.5', 'font-weight': '800' }, chassis).textContent = '0';
           el('text', { x: colToX(62, halfKey) + 12, y: r.y + 22, fill: '#c9413d', 'font-size': '8.5', 'font-weight': '800' }, chassis).textContent = '1';
 
@@ -674,8 +592,8 @@ export class BoardView {
           width: stripWidth,
           height: wh,
           rx: 3,
-          fill: '#f2efe9',
-          stroke: '#d3cdc0',
+          fill: 'url(#plastic)',
+          stroke: '#c9d1dd',
           'stroke-width': 1.3,
         }, chassis);
         el('line', {
@@ -683,7 +601,7 @@ export class BoardView {
           y1: wy + wh,
           x2: stripRight - 1,
           y2: wy + wh,
-          stroke: '#c8c1b2',
+          stroke: '#96a1b2',
           'stroke-width': 1.5,
         }, chassis);
 
@@ -694,8 +612,8 @@ export class BoardView {
           y: ravY,
           width: stripWidth - 4,
           height: ravH,
-          fill: '#dfd9cd',
-          stroke: '#ccc5b5',
+          fill: 'url(#groove)',
+          stroke: '#adb7c3',
           'stroke-width': 1,
         }, chassis);
 
@@ -706,7 +624,7 @@ export class BoardView {
             x,
             y: w.topY - 10,
             'text-anchor': 'middle',
-            fill: isMajor ? '#5e594f' : '#9c968a',
+            fill: isMajor ? '#5c697c' : '#8995a5',
             'font-size': isMajor ? '9.5' : '7.5',
             'font-weight': isMajor ? '700' : '500',
             ...(isMajor ? {} : { class: 'minor-col-lbl' }),
@@ -717,7 +635,7 @@ export class BoardView {
             x,
             y: w.botY + 4 * BOARD_LAYOUT.rowPitch + 16,
             'text-anchor': 'middle',
-            fill: isMajor ? '#5e594f' : '#9c968a',
+            fill: isMajor ? '#5c697c' : '#8995a5',
             'font-size': isMajor ? '9.5' : '7.5',
             'font-weight': isMajor ? '700' : '500',
             ...(isMajor ? {} : { class: 'minor-col-lbl' }),
@@ -727,13 +645,13 @@ export class BoardView {
 
         TOP_ROWS.forEach((r, idx) => {
           const y = w.topY + idx * BOARD_LAYOUT.rowPitch + 3.5;
-          el('text', { x: rightLblX, y, fill: '#797367', 'font-size': '8.5', 'font-weight': '700' }, chassis).textContent = r;
-          el('text', { x: leftLblX, y, fill: '#797367', 'font-size': '8.5', 'font-weight': '700' }, chassis).textContent = r;
+          el('text', { x: rightLblX, y, fill: '#66758a', 'font-size': '8.5', 'font-weight': '700' }, chassis).textContent = r;
+          el('text', { x: leftLblX, y, fill: '#66758a', 'font-size': '8.5', 'font-weight': '700' }, chassis).textContent = r;
         });
         BOT_ROWS.forEach((r, idx) => {
           const y = w.botY + idx * BOARD_LAYOUT.rowPitch + 3.5;
-          el('text', { x: rightLblX, y, fill: '#797367', 'font-size': '8.5', 'font-weight': '700' }, chassis).textContent = r;
-          el('text', { x: leftLblX, y, fill: '#797367', 'font-size': '8.5', 'font-weight': '700' }, chassis).textContent = r;
+          el('text', { x: rightLblX, y, fill: '#66758a', 'font-size': '8.5', 'font-weight': '700' }, chassis).textContent = r;
+          el('text', { x: leftLblX, y, fill: '#66758a', 'font-size': '8.5', 'font-weight': '700' }, chassis).textContent = r;
         });
       }
     }
@@ -745,13 +663,13 @@ export class BoardView {
     el('path', {
       id: 'holes-visual-path',
       d: this._holesPathD,
-      fill: '#918d85',
+      fill: '#8b95a2',
       'pointer-events': 'none',
     }, holeLayer);
     el('path', {
       id: 'holes-shade-path',
       d: this._holesShadeD,
-      fill: '#6f6b64',
+      fill: '#536072',
       'pointer-events': 'none',
     }, holeLayer);
 
@@ -814,11 +732,16 @@ export class BoardView {
     const postGnd = this.holes.get('POST-GND');
     const postV1 = this.holes.get('POST-V1');
 
+    const bezel = (x, y) => {
+      el('circle', { cx: x, cy: y + 2, r: 28, fill: '#fafcff' }, gTerm);
+      el('circle', { cx: x, cy: y, r: 27, fill: 'url(#contact)', stroke: '#8793a1', 'stroke-width': 1.5 }, gTerm);
+    };
     const mkPost = (post, title, col) => {
+      bezel(post.x, post.y);
       const pg = el('g', { class: 'hole-hit', 'data-hole': post.id }, gTerm);
       const ring = el('circle', { cx: post.x, cy: post.y, r: 20, fill: '#0b1220', stroke: col, 'stroke-width': 3.5 }, pg);
       const core = el('circle', { cx: post.x, cy: post.y, r: 9.5, fill: col }, pg);
-      const label = el('text', { x: post.x, y: post.y + 40, 'text-anchor': 'middle', fill: '#f1f5f9', 'font-size': '14.5', 'font-weight': '800' }, pg);
+      const label = el('text', { x: post.x, y: post.y - 40, 'text-anchor': 'middle', fill: '#43546b', 'font-size': '16', 'font-weight': '800' }, pg);
       label.textContent = title;
       pg.addEventListener('mouseenter', () => {
         const st = this._latestState;
@@ -842,8 +765,8 @@ export class BoardView {
       return { ring, core, label };
     };
 
-    mkPost(postGnd, '⏚ GND', '#3b414b');
-    this._v1Els = mkPost(postV1, 'V1 (+5V)', '#d64541');
+    mkPost(postGnd, 'GND', '#475467');
+    this._v1Els = mkPost(postV1, '+5V', '#d64541');
 
     for (const [colIdx, lbl] of [
       [11, 'V2'],
@@ -851,9 +774,10 @@ export class BoardView {
     ]) {
       const vx = colToX(colIdx, 'L');
       const vy = postGnd.y;
+      bezel(vx, vy);
       el('circle', { cx: vx, cy: vy, r: 20, fill: '#121721', stroke: '#334155', 'stroke-width': 2.8 }, gTerm);
       el('circle', { cx: vx, cy: vy, r: 8.5, fill: '#1b2230' }, gTerm);
-      el('text', { x: vx, y: vy + 40, 'text-anchor': 'middle', fill: '#cbd5e1', 'font-size': '14', 'font-weight': '700' }, gTerm).textContent = lbl;
+      el('text', { x: vx, y: vy - 40, 'text-anchor': 'middle', fill: '#66758a', 'font-size': '16', 'font-weight': '700' }, gTerm).textContent = lbl;
     }
   }
 
@@ -996,14 +920,14 @@ export class BoardView {
     });
 
     layer.addEventListener('click', (ev) => {
-      if (!this._latestState?.wireToolActive) return;
+      if (!this._latestState?.wireToolActive && !this._latestState?.probeToolActive) return;
       const pg = findPinGroup(ev.target);
       if (!pg) return;
       const hid = pg.getAttribute('data-hole');
       if (!hid) return;
       ev.stopPropagation();
       this.handlers.onClickHole(hid);
-    });
+    }, true);
   }
 
   _bindWiresLayerEvents() {
@@ -1028,7 +952,11 @@ export class BoardView {
       this.hoveredHoleId = w.from;
       this.hoveredNetId = st.analysis.holeNet.get(w.from);
       this.refreshNetOverlay(st.analysis);
-      const hint = this.wiringLocked ? '（已锁线 · 点击可确认修改）' : '（点击可拔除/切换该导线）';
+      if (st.probeToolActive) {
+        this.handlers.onHoverHole(this.holes.get(w.from));
+        return;
+      }
+      const hint = this.wiringLocked ? '' : '（点击拔除）';
       this.handlers.onHoverText(`[导线] ${w.desc || `${w.from} ↔ ${w.to}`} ${hint}`);
     });
 
@@ -1098,7 +1026,7 @@ export class BoardView {
       this.setZoomMode(this.zoomMode);
     }
     this.svg.classList.toggle('is-locked', this.wiringLocked);
-    this.svg.classList.toggle('is-hole-clickable', Boolean(wireToolActive || !this.wiringLocked));
+    this.svg.classList.toggle('is-hole-clickable', Boolean(wireToolActive || state.probeToolActive));
 
     this._buildStaticLayersOnce();
 
@@ -1111,13 +1039,13 @@ export class BoardView {
       const col = pwr ? '#d64541' : '#64748b';
       this._v1Els.ring.setAttribute('stroke', col);
       this._v1Els.core.setAttribute('fill', col);
-      this._v1Els.label.textContent = pwr ? 'V1 (+5V)' : 'V1 (OFF)';
+      this._v1Els.label.textContent = pwr ? '+5V' : 'OFF';
     }
 
     this.renderWires(wires, state);
     this.renderComponents(components, state);
 
-    if (mode === 'guide') {
+    if (mode === 'guide' && !state.probeToolActive) {
       this.renderStepTargets(state);
     } else if (this._lastStepKey !== 'off') {
       this._lastStepKey = 'off';
@@ -1564,11 +1492,12 @@ export class BoardView {
       }, parent);
     }
 
+    el('path', { d, fill: 'none', stroke: 'transparent', 'stroke-width': 9 }, parent);
     el('path', {
       d,
       fill: 'none',
-      stroke: 'rgba(20, 24, 30, 0.14)',
-      'stroke-width': 4.6,
+      stroke: 'rgba(20, 24, 30, 0.18)',
+      'stroke-width': 5.8,
       'stroke-linecap': 'round',
       'stroke-linejoin': 'round',
       transform: `translate(0, ${isLong ? 2.0 : 1.35})`,
@@ -1579,7 +1508,7 @@ export class BoardView {
       d,
       fill: 'none',
       stroke: style.edge,
-      'stroke-width': 4.1,
+      'stroke-width': 5.0,
       'stroke-linecap': 'round',
       'stroke-linejoin': 'round',
     }, parent);
@@ -1588,7 +1517,7 @@ export class BoardView {
       d,
       fill: 'none',
       stroke: style.main,
-      'stroke-width': 3.1,
+      'stroke-width': 4.0,
       'stroke-linecap': 'round',
       'stroke-linejoin': 'round',
     }, parent);
@@ -1737,12 +1666,13 @@ export class BoardView {
       const hole = this.holes.get(pInfo.hole);
       const isTop = p > halfPins;
       const pinG = el('g', { class: 'ic-pin-hit', 'data-hole': hole.id }, cg);
+      el('rect', { x: hole.x - 7, y: hole.y - 7, width: 14, height: 14, fill: 'transparent' }, pinG);
       el('rect', {
         x: hole.x - 2.2,
         y: isTop ? hole.y - 2 : yBot - 1,
         width: 4.4,
         height: isTop ? yTop - hole.y + 4 : hole.y - yBot + 3,
-        fill: '#c4c9d1',
+        fill: 'url(#contact)',
         stroke: '#6c737f',
         'stroke-width': 0.5,
       }, pinG);
@@ -1755,13 +1685,14 @@ export class BoardView {
       }, pinG);
     }
 
+    el('rect', { x: x1 + 1, y: yTop + 4, width: bodyW, height: bodyH, rx: 4, fill: '#142135', opacity: .22 }, cg);
     el('rect', {
       x: x1,
       y: yTop,
       width: bodyW,
       height: bodyH,
       rx: 3,
-      fill: '#242830',
+      fill: 'url(#dip)',
       stroke: '#111419',
       'stroke-width': 1.2,
     }, cg);
@@ -1793,7 +1724,7 @@ export class BoardView {
         x: cx,
         y: midY - 1,
         'text-anchor': 'middle',
-        fill: '#b4bac4',
+        fill: '#e6ebf3',
         'font-size': '9.6',
         'font-weight': '750',
       }, cg).textContent = ic.name;
@@ -1810,7 +1741,7 @@ export class BoardView {
         x: cx,
         y: midY + 3.5,
         'text-anchor': 'middle',
-        fill: '#b4bac4',
+        fill: '#e6ebf3',
         'font-size': '10',
         'font-weight': '750',
       }, cg).textContent = ic.name;
@@ -1834,7 +1765,7 @@ export class BoardView {
     }
 
     cg.addEventListener('mouseenter', () => {
-      this.handlers.onHoverText(`[芯片] ${ic.name} ${ic.subtitle || ''}（点击切换右侧芯片引脚实时检测）`);
+      this.handlers.onHoverText(`[芯片] ${ic.name} ${ic.subtitle || ''}（点击查看实时引脚）`);
     });
     cg.addEventListener('mouseleave', () => {
       this.handlers.onHoverText(null);
@@ -1884,17 +1815,18 @@ export class BoardView {
 
     for (let i = 0; i < 5; i++) {
       const hx = hG.x + i * BOARD_LAYOUT.colPitch;
-      el('circle', { cx: hx, cy: yTopPin, r: 2.2, fill: '#c4c9d1' }, cg);
-      el('circle', { cx: hx, cy: yBotPin, r: 2.2, fill: '#c4c9d1' }, cg);
+      el('circle', { cx: hx, cy: yTopPin, r: 2.2, fill: 'url(#contact)' }, cg);
+      el('circle', { cx: hx, cy: yBotPin, r: 2.2, fill: 'url(#contact)' }, cg);
     }
 
+    el('rect', { x: x1 + 1, y: bodyYTop + 4, width: w, height: h, rx: 5, fill: '#142135', opacity: .23 }, cg);
     el('rect', {
       x: x1,
       y: bodyYTop,
       width: w,
       height: h,
       rx: 4,
-      fill: '#1a0e0f',
+      fill: 'url(#glass)',
       stroke: '#d6d9df',
       'stroke-width': 2.0,
     }, cg);
@@ -1906,9 +1838,9 @@ export class BoardView {
 
     const cx = (x1 + x2) / 2;
     const cy = (bodyYTop + bodyYBot) / 2;
-    const t = 5.0;
-    const hw = 16;
-    const hh = 26;
+    const t = 5.6;
+    const hw = 17;
+    const hh = 28;
 
     const skew = (x, y) => `${(x + (cy - y) * 0.08).toFixed(1)},${y.toFixed(1)}`;
     const poly = (pts) => pts.map(([px, py]) => skew(cx + px, cy + py)).join(' ');
