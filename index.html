@@ -7,6 +7,15 @@
   <title>UIB-68 数字电子钟 · 双面包板仿真</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3" />
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="modulepreload" href="./src/app.js" />
+  <link rel="modulepreload" href="./src/boardView.js" />
+  <link rel="modulepreload" href="./src/steps.js" />
+  <link rel="modulepreload" href="./src/circuit.js" />
+  <link rel="modulepreload" href="./src/verify.js" />
+  <link rel="modulepreload" href="./src/scope.js" />
+  <link rel="modulepreload" href="./src/uib68.js" />
+  <link rel="modulepreload" href="./src/readout.js" />
+  <link rel="modulepreload" href="./src/siteConfig.js" />
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -79,6 +88,11 @@
           <div id="ruler-left" class="ruler-left"></div>
         </div>
         <svg id="board-svg" data-zoom-detail="lo" viewBox="-30 248 2506 1460" aria-label="UIB-68 双面包板" class="board-svg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"></svg>
+        <div class="stage-loading" role="status">
+          <img src="./favicon.svg?v=3" width="36" height="36" alt="" />
+          <span id="load-status">正在载入实验台…</span>
+          <a href="" id="retry" hidden>重新加载</a>
+        </div>
       </div>
       <div id="wire-tool-hint" class="wire-tool-hint" hidden></div>
       <div id="action-toast" class="action-toast" role="status"></div>
@@ -649,6 +663,17 @@
       window.addEventListener('uib68:ruler-sync', () => syncRulers());
     })();
   </script>
-  <script type="module" src="./src/app.js"></script>
+  <script type="module">
+    const loading = document.querySelector('.stage-loading');
+    try {
+      const { App } = await import('./src/app.js');
+      window.__app = new App();
+      loading.remove();
+    } catch (error) {
+      document.getElementById('load-status').textContent = '实验台加载失败，请检查网络后重试';
+      document.getElementById('retry').hidden = false;
+      console.error(error);
+    }
+  </script>
 </body>
 </html>

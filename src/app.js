@@ -1751,9 +1751,3 @@ export class App {
     }, 2800);
   }
 }
-
-if (typeof document !== 'undefined') {
-  window.addEventListener('DOMContentLoaded', () => {
-    window.__app = new App();
-  });
-}
