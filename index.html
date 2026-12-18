@@ -380,6 +380,19 @@
         syncRulers(rect);
       }
 
+      // Retain tick elements across pan/zoom. Only the positions normally change.
+      function positionTick(parent, index, axis, value, label) {
+        if (!parent) return;
+        let node = parent.children[index];
+        if (!node) {
+          node = document.createElement('span');
+          node.className = 'r-tick-' + axis;
+          parent.append(node);
+        }
+        if (node.textContent !== label) node.textContent = label;
+        node.style[axis === 'x' ? 'left' : 'top'] = value.toFixed(1) + 'px';
+      }
+
       function syncRulers(stageRect) {
         const proj = getProjection(stageRect);
         if (zoomLabel) {
@@ -397,26 +410,26 @@
         const pxPerCol = PITCH * scale;
         const step = pxPerCol >= 26 ? 1 : pxPerCol >= 12 ? 2 : 5;
 
-        let topHtml = '';
+        let topCount = 0;
         const emitHalfCols = (baseX, prefix) => {
           for (let col = 1; col <= 64; col += 1) {
             if (col !== 1 && col !== 64 && col % step !== 0) continue;
             const sx = toSX(baseX + (col - 1) * PITCH);
             if (sx < 26 || sx > rect.width - 8) continue;
-            topHtml += `<span class="r-tick-x" style="left:${sx.toFixed(1)}px">${prefix}${col}</span>`;
+            positionTick(rulerTop, topCount++, 'x', sx, prefix + col);
           }
         };
         emitHalfCols(LEFT_START_X, 'L');
         emitHalfCols(RIGHT_START_X, 'R');
-        if (rulerTop) rulerTop.innerHTML = topHtml;
+        while (rulerTop?.children.length > topCount) rulerTop.lastElementChild.remove();
 
-        let leftHtml = '';
+        let leftCount = 0;
         for (const r of RULER_ROWS) {
           const sy = toSY(r.y);
           if (sy < 24 || sy > rect.height - 8) continue;
-          leftHtml += `<span class="r-tick-y" style="top:${sy.toFixed(1)}px">${r.label}</span>`;
+          positionTick(rulerLeft, leftCount++, 'y', sy, r.label);
         }
-        if (rulerLeft) rulerLeft.innerHTML = leftHtml;
+        while (rulerLeft?.children.length > leftCount) rulerLeft.lastElementChild.remove();
       }
 
       function zoomAt(factor, clientX, clientY) {

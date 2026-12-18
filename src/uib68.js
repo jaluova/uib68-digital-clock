@@ -198,37 +198,89 @@ export class UnionFind {
   }
 }
 
-/**
- * 求解全板真实电气连通网络 (Union-Find)
- */
-export function buildElectricalNets(holes, wires) {
-  const uf = new UnionFind();
-  const busToFirstHole = new Map();
+// A bus is already electrically continuous before any jumpers are installed.
+// Keep its first hole and original union rank so the public net names do not
+// change. The fixed board can reuse this index across edits and undo/redo.
+const boardBuses = new WeakMap();
 
-  for (const [id, hole] of holes.entries()) {
-    uf.find(id);
-    if (!busToFirstHole.has(hole.internalBus)) {
-      busToFirstHole.set(hole.internalBus, id);
-    } else {
-      uf.union(busToFirstHole.get(hole.internalBus), id);
-    }
+function sameLayout(layout, holes) {
+  if (!layout || layout.ids.length !== holes.size) return false;
+  let i = 0;
+  for (const [id, hole] of holes) {
+    if (id !== layout.ids[i] || hole.internalBus !== layout.buses[i]) return false;
+    i++;
   }
+  return true;
+}
 
+function indexBuses(holes) {
+  const cached = boardBuses.get(holes);
+  if (sameLayout(cached, holes)) return cached;
+  const buses = [];
+  const first = new Map();
+  const ids = [];
+  const busOf = new Map();
+  const rank = new Map();
+  for (const [id, hole] of holes) {
+    const key = hole.internalBus;
+    if (!first.has(key)) {
+      first.set(key, id);
+      rank.set(id, 0);
+    } else {
+      rank.set(first.get(key), 1);
+    }
+    ids.push(id);
+    buses.push(key);
+    busOf.set(id, first.get(key));
+  }
+  const layout = { ids, buses, busOf, rank };
+  boardBuses.set(holes, layout);
+  return layout;
+}
+
+/** 求解全板真实电气连通网络 (Union-Find) */
+export function buildElectricalNets(holes, wires) {
+  const { ids, busOf, rank } = indexBuses(holes);
+  const uf = new UnionFind();
+  uf.rank = new Map(rank);
+  for (const id of rank.keys()) uf.parent.set(id, id);
   for (const w of wires) {
     if (w.enabled === false) continue;
-    if (holes.has(w.from) && holes.has(w.to)) {
-      uf.union(w.from, w.to);
-    }
+    const a = busOf.get(w.from);
+    const b = busOf.get(w.to);
+    if (a !== undefined && b !== undefined) uf.union(a, b);
   }
 
+  const roots = new Map();
+  for (const id of rank.keys()) roots.set(id, uf.find(id));
   const holeNet = new Map();
   const netHoles = new Map();
-  for (const id of holes.keys()) {
-    const root = uf.find(id);
+  for (const id of ids) {
+    const root = roots.get(busOf.get(id));
     holeNet.set(id, root);
-    if (!netHoles.has(root)) netHoles.set(root, []);
-    netHoles.get(root).push(id);
+    let group = netHoles.get(root);
+    if (!group) {
+      group = [];
+      netHoles.set(root, group);
+    }
+    group.push(id);
   }
 
-  return { holeNet, netHoles, uf };
+  // Analysis only uses the two maps. Expand the full disjoint set on demand
+  // for callers that also need to query or join individual holes.
+  let expanded;
+  return {
+    holeNet,
+    netHoles,
+    get uf() {
+      if (!expanded) {
+        expanded = new UnionFind();
+        for (const id of ids) {
+          expanded.parent.set(id, roots.get(busOf.get(id)));
+          expanded.rank.set(id, uf.rank.get(id) ?? 0);
+        }
+      }
+      return expanded;
+    },
+  };
 }

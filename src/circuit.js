@@ -904,9 +904,30 @@ export function analyzeCircuit(holes, wires, components, powerOn) {
   return analysisResult;
 }
 
-/**
- * 双半板混合物理 + 多级异步/同步混合网表仿真器
- */
+// Keep the original samples and timestamps. Eviction normally advances one
+// index, instead of shifting every retained sample on each oscillator substep.
+class SampleWindow {
+  constructor() {
+    this.data = [];
+    this.start = 0;
+  }
+
+  append(point, cutoff) {
+    const data = this.data;
+    data.push(point);
+    while (this.start < data.length - 2 && data[this.start].t < cutoff) this.start++;
+    if (this.start >= 256 && this.start * 2 >= data.length) {
+      this.data = data.slice(this.start);
+      this.start = 0;
+    }
+  }
+
+  snapshot() {
+    return this.data.slice(this.start);
+  }
+}
+
+/** 双半板混合物理 + 多级异步/同步混合网表仿真器 */
 export class SimEngine {
   constructor() {
     this.reset();
@@ -950,11 +971,19 @@ export class SimEngine {
       L_DISP_HU: { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, dp: 0, lit: false, glyph: ' ', mask: 0 },
     };
 
-    this.analogHistory = [];
-    this.logicHistory = [];
+    this.analogWindow = new SampleWindow();
+    this.logicWindow = new SampleWindow();
+    this.logicChanges = new SampleWindow();
+    this._settled = null;
+    this._syncedCircuit = null;
+    this._levelsSnapshot = new Int8Array(0);
+    this.digitalRevision = (this.digitalRevision ?? -1) + 1;
     this.maxAnalogWindow = 6.5;
     this.maxLogicWindow = 16.0;
   }
+
+  get analogHistory() { return this.analogWindow.snapshot(); }
+  get logicHistory() { return this.logicWindow.snapshot(); }
 
   _evalCombCompiled(c, arr, analysis) {
     arr.fill(-1, 0, c.numNets);
@@ -1018,15 +1047,32 @@ export class SimEngine {
   }
 
   _syncNetLevelsMap(c, arr) {
-    this.netLevels.clear();
+    // The set of driven nets is fixed for a compiled circuit. Only voltages
+    // on those nets can change until the next wiring/power analysis.
     const roots = c.netRoots;
-    for (let i = 0; i < c.numNets; i++) {
-      const v = arr[i];
-      if (v >= 0) this.netLevels.set(roots[i], v);
+    if (c !== this._syncedCircuit) {
+      this.netLevels.clear();
+      this._syncedCircuit = c;
+      this._driven = [];
+      this._levelsSnapshot = arr.slice(0, c.numNets);
+      for (let i = 0; i < c.numNets; i++) {
+        if (arr[i] < 0) continue;
+        this._driven.push(i);
+        this.netLevels.set(roots[i], arr[i]);
+      }
+    } else {
+      for (let k = 0; k < this._driven.length; k++) {
+        const i = this._driven[k];
+        if (this._levelsSnapshot[i] === arr[i]) continue;
+        this._levelsSnapshot[i] = arr[i];
+        this.netLevels.set(roots[i], arr[i]);
+      }
     }
+    this.digitalRevision++;
   }
 
   setPresetTime(hh, mm, ss = 0) {
+    this._settled = null;
     this.regs.L_B_163_HT = Math.floor(hh / 10) % 10;
     this.regs.L_B_163_HU = hh % 10;
     this.regs.B_163_MT = Math.floor(mm / 10) % 10;
@@ -1046,6 +1092,9 @@ export class SimEngine {
 
     this._evalCombCompiled(c, arr, analysis);
 
+    // Do not skip the next delta cycle if a custom feedback circuit hit the
+    // wave limit, or if a preset/rewire still needs its first edge evaluation.
+    this._settled = null;
     if (allowEdges) {
       for (let i = 0; i < ic163Unpowered.length; i++) {
         this.prevCp[ic163Unpowered[i].id] = null;
@@ -1089,7 +1138,11 @@ export class SimEngine {
           this.prevCp[s.id] = curCpBit;
         }
 
-        if (!anyTriggered) break;
+        if (!anyTriggered) {
+          this._settled = analysis;
+          this._settledOut = this.vOut;
+          break;
+        }
         this.regs = nextRegs;
         this._evalCombCompiled(c, arr, analysis);
       }
@@ -1109,6 +1162,10 @@ export class SimEngine {
       for (const id of ALL_4511_IDS) this.latches4511[id] = 0;
     }
 
+    // On intermediate substeps decoder outputs are not yet driven. Preserve
+    // these probe values even if a user's wire joins a probe to a segment.
+    this._rawProbes = this._probeBits(analysis);
+    this._displayCurrent = updateDisplay;
     for (let i = 0; i < ic4511.length; i++) {
       const dec = ic4511[i];
       const le = dec.le >= 0 && arr[dec.le] >= 0 ? arr[dec.le] : 0;
@@ -1153,6 +1210,7 @@ export class SimEngine {
       const f = sn[5] >= 0 && arr[sn[5]] === 1 ? 1 : 0;
       const g = sn[6] >= 0 && arr[sn[6]] === 1 ? 1 : 0;
       const mask = a | (b << 1) | (cc << 2) | (dd << 3) | (e << 4) | (f << 5) | (g << 6);
+      if (this.dispSegs[d.dispId].mask === mask) continue;
       this.dispSegs[d.dispId] = {
         a,
         b,
@@ -1187,45 +1245,61 @@ export class SimEngine {
     return true;
   }
 
-  recordSample(analysis) {
-    this.analogHistory.push({
-      t: this.simTime,
-      vc: this.vc,
-      vout: this.vOut,
-    });
-    const aCut = this.simTime - this.maxAnalogWindow;
-    const ah = this.analogHistory;
-    if (ah.length > 2 && ah[0].t < aCut) {
-      let cut = 0;
-      const maxCut = ah.length - 2;
-      while (cut < maxCut && ah[cut].t < aCut) cut += 1;
-      if (cut > 0) ah.splice(0, cut);
-    }
-
+  _probeBits(analysis) {
     const arr = this._levelsArr;
-    const p = analysis.compiled?.probeIdx;
-    this.logicHistory.push({
-      t: this.simTime,
-      clk: analysis.icPlaced ? (this.vOut > 2.5 ? 1 : 0) : 0,
-      st3y: p && p.st3y >= 0 ? (arr[p.st3y] === 1 ? 1 : 0) : 0,
-      mt4y: p && p.mt4y >= 0 ? (arr[p.mt4y] === 1 ? 1 : 0) : 0,
-      hrM10: p && p.hrM10 >= 0 ? (arr[p.hrM10] === 1 ? 1 : 0) : 0,
-      hrM24: analysis.netNotM24 ? (p && p.hrM24 >= 0 && arr[p.hrM24] === 1 ? 1 : 0) : 1,
-      suQ: this.regs.M_163_SU,
-      stQ: this.regs.M_163_ST,
-      muQ: this.regs.B_163_MU,
-      mtQ: this.regs.B_163_MT,
-      huQ: this.regs.L_B_163_HU,
-      htQ: this.regs.L_B_163_HT,
-    });
-    const lCut = this.simTime - this.maxLogicWindow;
-    const lh = this.logicHistory;
-    if (lh.length > 2 && lh[0].t < lCut) {
-      let cut = 0;
-      const maxCut = lh.length - 2;
-      while (cut < maxCut && lh[cut].t < lCut) cut += 1;
-      if (cut > 0) lh.splice(0, cut);
+    const p = analysis.compiled.probeIdx;
+    return (arr[p.st3y] === 1 ? 1 : 0)
+      | (arr[p.mt4y] === 1 ? 2 : 0)
+      | (arr[p.hrM10] === 1 ? 4 : 0)
+      | (!analysis.netNotM24 || arr[p.hrM24] === 1 ? 8 : 0);
+  }
+
+  recordSample(analysis, bits = this._probeBits(analysis)) {
+    const t = this.simTime;
+    this.analogWindow.append({ t, vc: this.vc, vout: this.vOut }, t - this.maxAnalogWindow);
+    const regs = this.regs;
+    const point = {
+      t,
+      clk: analysis.icPlaced && this.vOut > 2.5 ? 1 : 0,
+      st3y: bits & 1,
+      mt4y: (bits >> 1) & 1,
+      hrM10: (bits >> 2) & 1,
+      hrM24: (bits >> 3) & 1,
+      suQ: regs.M_163_SU,
+      stQ: regs.M_163_ST,
+      muQ: regs.B_163_MU,
+      mtQ: regs.B_163_MT,
+      huQ: regs.L_B_163_HU,
+      htQ: regs.L_B_163_HT,
+    };
+    const data = this.logicWindow.data;
+    const last = data[data.length - 1];
+    const cutoff = t - this.maxLogicWindow;
+    this.logicWindow.append(point, cutoff);
+    if (!last || point.clk !== last.clk || point.st3y !== last.st3y ||
+        point.mt4y !== last.mt4y || point.hrM10 !== last.hrM10 ||
+        point.hrM24 !== last.hrM24 || point.suQ !== last.suQ ||
+        point.stQ !== last.stQ || point.muQ !== last.muQ ||
+        point.mtQ !== last.mtQ || point.huQ !== last.huQ || point.htQ !== last.htQ) {
+      this.logicChanges.append(point, cutoff);
     }
+  }
+
+  // The scope draws horizontal runs between changes. Always keep both real
+  // endpoints, including when the first sample in the window is mid-run.
+  logicTrace() {
+    const { data, start } = this.logicWindow;
+    if (data.length - start <= 2) return data.slice(start);
+    const first = data[start];
+    const last = data[data.length - 1];
+    const changes = this.logicChanges;
+    const trace = [first];
+    for (let i = changes.start; i < changes.data.length; i++) {
+      const point = changes.data[i];
+      if (point.t > first.t && point.t < last.t) trace.push(point);
+    }
+    trace.push(last);
+    return trace;
   }
 
   step(dt, analysis) {
@@ -1302,10 +1376,15 @@ export class SimEngine {
       }
 
       const isLast = i === subSteps - 1;
-      this.propagateDigital(analysis, true, isLast);
+      // Keep every analog integration step. The 555 output is the only
+      // changing digital input between user edits and counter presets.
+      if (this._settled !== analysis || this._settledOut !== this.vOut ||
+          (isLast && !this._displayCurrent)) {
+        this.propagateDigital(analysis, true, isLast);
+      }
 
       if (i % sampleStride === 0 || isLast) {
-        this.recordSample(analysis);
+        this.recordSample(analysis, isLast ? this._probeBits(analysis) : this._rawProbes);
       }
     }
 

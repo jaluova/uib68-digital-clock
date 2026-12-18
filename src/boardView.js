@@ -62,6 +62,46 @@ function el(tag, attrs = {}, parent = null) {
   return node;
 }
 
+// A small monoline numeral set for the printed scale. Relative paths use
+// the label centre and baseline as origin (20 units per em). Group by ink
+// so a viewBox change needs no font layout for the 768 column labels.
+const DIGITS = [
+  'm0-13c-5.5 0-5.5 12 0 12s5.5-12 0-12z',
+  'm-3-10 3.5-3v12',
+  'm-3.6-10c1-5 10-3.6 7 2l-7 7h7.4',
+  'm-3.6-11c2-3.8 10-2 6.5 2.5q-.9 1.2-3.6 1.2c9 0 4 10-3.2 4.4',
+  'm2-1v-12l-6.5 8.5h9',
+  'm3.5-13h-6.3l-.7 5.8c6.8-4.2 10.6 6.2 3.5 6.2q-2.6 0-3.8-2',
+  'm3.2-11.6c-4-4-9 1.7-6.7 8a3.8 3.8 0 1 0 .1-2.7',
+  'm-4-13h8l-6 12',
+  'm0-7.5c-4.7 0-4.7-5.5 0-5.5s4.7 5.5 0 5.5c-5.3 0-5.3 6.5 0 6.5s5.3-6.5 0-6.5z',
+  'm-3.2-2.4c4 4 9-1.7 6.7-8a3.8 3.8 0 1 0-.1 2.7',
+];
+
+class NumberStrip {
+  constructor(size, ink, width, className = '') {
+    this.scale = size / 20;
+    this.attrs = {
+      class: className, fill: 'none', stroke: ink, 'stroke-width': width,
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+      'pointer-events': 'none', transform: `scale(${this.scale})`,
+    };
+    this.parts = [];
+  }
+
+  add(x, y, number) {
+    const text = String(number);
+    const left = x / this.scale - (text.length - 1) * 6;
+    for (let i = 0; i < text.length; i++) {
+      this.parts.push(`M${(left + i * 12).toFixed(2)} ${(y / this.scale).toFixed(2)}${DIGITS[text[i]]}`);
+    }
+  }
+
+  draw(parent) {
+    el('path', { ...this.attrs, d: this.parts.join('') }, parent);
+  }
+}
+
 export class BoardView {
   constructor(svgEl, holes, handlers) {
     this.svg = svgEl;
@@ -95,10 +135,11 @@ export class BoardView {
     this._pendingStepHoleIds = new Set();
     this._lastRailKey = '';
     this._lastReserveKey = '';
-    this._lastWiresKey = '';
-    this._lastCompsKey = '';
+    this._componentNodes = new Map();
+    this._wireOrder = [];
+    this._netOverlays = new Map();
     this._lastStepKey = '';
-    this._renderedNetOverlay = null;
+    this._overlayAnalysis = null;
     this._lastPowerOn = null;
     this._visCache = null;
 
@@ -490,6 +531,8 @@ export class BoardView {
       { id: 'B', topY: BOARD_LAYOUT.bTopY, botY: BOARD_LAYOUT.bBotY },
     ];
 
+    const major = new NumberStrip(9.5, '#5c697c', 2.7);
+    const minor = new NumberStrip(7.5, '#8995a5', 2.1, 'minor-col-lbl');
     for (const halfKey of ['L', 'R']) {
       const idPrefix = halfKey === 'L' ? 'L-' : '';
       const stripLeft = colToX(1, halfKey) - 20;
@@ -620,27 +663,9 @@ export class BoardView {
         for (let col = 1; col <= 64; col++) {
           const x = colToX(col, halfKey);
           const isMajor = col === 1 || col % 5 === 0 || col === 64;
-          const lblTop = el('text', {
-            x,
-            y: w.topY - 10,
-            'text-anchor': 'middle',
-            fill: isMajor ? '#5c697c' : '#8995a5',
-            'font-size': isMajor ? '9.5' : '7.5',
-            'font-weight': isMajor ? '700' : '500',
-            ...(isMajor ? {} : { class: 'minor-col-lbl' }),
-          }, chassis);
-          lblTop.textContent = String(col);
-
-          const lblBot = el('text', {
-            x,
-            y: w.botY + 4 * BOARD_LAYOUT.rowPitch + 16,
-            'text-anchor': 'middle',
-            fill: isMajor ? '#5c697c' : '#8995a5',
-            'font-size': isMajor ? '9.5' : '7.5',
-            'font-weight': isMajor ? '700' : '500',
-            ...(isMajor ? {} : { class: 'minor-col-lbl' }),
-          }, chassis);
-          lblBot.textContent = String(col);
+          const run = isMajor ? major : minor;
+          run.add(x, w.topY - 10, col);
+          run.add(x, w.botY + 4 * BOARD_LAYOUT.rowPitch + 16, col);
         }
 
         TOP_ROWS.forEach((r, idx) => {
@@ -656,6 +681,8 @@ export class BoardView {
       }
     }
 
+    major.draw(chassis);
+    minor.draw(chassis);
     this._reserveLayer = el('g', { id: 'reserve-boxes-layer' }, this.svg);
     this._buildTerminalsOnce();
 
@@ -1056,8 +1083,6 @@ export class BoardView {
     if (this.showNetHighlight && this.hoveredNetId && this.hoveredHoleId) {
       this.hoveredNetId = analysis.holeNet.get(this.hoveredHoleId);
     }
-    // A board rerender can replace wire paths even if connectivity stays the same.
-    this._renderedNetOverlay = null;
     this.refreshNetOverlay(analysis);
 
     if (wireToolActive && this.wireStartHoleId && this.holes.has(this.wireStartHoleId)) {
@@ -1101,29 +1126,46 @@ export class BoardView {
   }
 
   refreshNetOverlay(analysis) {
-    if (!this.netOverlayGroup) return;
-    const netId = this.showNetHighlight ? this.hoveredNetId : null;
-    this.svg.classList.toggle('has-net-focus', Boolean(netId));
-
-    if (!netId) {
-      if (this.netOverlayGroup.firstChild) this.netOverlayGroup.innerHTML = '';
-      this._renderedNetOverlay = null;
-    } else {
-      const rendered = this._renderedNetOverlay;
-      if (rendered?.analysis !== analysis || rendered?.netId !== netId) {
-        this.netOverlayGroup.innerHTML = '';
-        this.renderNetOverlay(analysis, netId);
-        this._renderedNetOverlay = { analysis, netId };
-      }
-    }
-
+    this._showNetOverlay(analysis);
     this._syncRulerHighlights();
   }
 
-  renderNetOverlay(analysis, netId) {
+  _showNetOverlay(analysis) {
+    const layer = this.netOverlayGroup;
+    if (!layer) return;
+    // Cache only a small working set. A new analysis may reuse the same net
+    // name with entirely different holes or routing.
+    if (analysis !== this._overlayAnalysis) {
+      this._overlayAnalysis = analysis;
+      this._netOverlays.clear();
+      this._activeOverlay = null;
+      if (layer.firstChild) layer.replaceChildren();
+    }
+    const id = this.showNetHighlight && this.hoveredNetId;
+    this.svg.classList.toggle('has-net-focus', Boolean(id));
+    let overlay = this._netOverlays.get(id);
+    if (overlay && this._activeOverlay === overlay) return;
+    if (this._activeOverlay) this._activeOverlay.setAttribute('opacity', '0');
+    this._activeOverlay = null;
+    if (!id) return;
+    if (!overlay) {
+      overlay = el('g');
+      this.renderNetOverlay(analysis, id, overlay);
+      if (this._netOverlays.size >= 12) {
+        const oldest = this._netOverlays.keys().next().value;
+        this._netOverlays.get(oldest).remove();
+        this._netOverlays.delete(oldest);
+      }
+      this._netOverlays.set(id, overlay);
+      layer.append(overlay);
+    } else {
+      overlay.removeAttribute('opacity');
+    }
+    this._activeOverlay = overlay;
+  }
+
+  renderNetOverlay(analysis, netId, g) {
     const netHoles = analysis.netHoles.get(netId) || [];
-    const g = this.netOverlayGroup;
-    if (!g) return;
 
     const busGroups = new Map();
     const outlineParts = [];
@@ -1176,7 +1218,6 @@ export class BoardView {
       this._appendWireLayers(g, item.d, item.a, item.b, item.style, {
         isLong: item.isLong,
         isHighlighted: true,
-        isStepHl: false,
       });
     }
   }
@@ -1320,8 +1361,7 @@ export class BoardView {
       }
     }
 
-    this._pendingStepHoleIds = new Set(targetHoles);
-
+    this._pendingStepHoleIds = targetHoles;
     for (const hid of targetHoles) {
       const h = this.holes.get(hid);
       if (!h) continue;
@@ -1479,20 +1519,20 @@ export class BoardView {
     }
   }
 
-  _appendWireLayers(parent, d, a, b, style, { isLong = false, isHighlighted = false, isStepHl = false } = {}) {
-    if (isHighlighted || isStepHl) {
+  _appendWireLayers(parent, d, a, b, style, { isLong = false, isHighlighted = false } = {}) {
+    if (isHighlighted) {
       el('path', {
         d,
         fill: 'none',
-        stroke: isHighlighted ? 'rgba(14, 116, 144, 0.36)' : 'rgba(14, 116, 144, 0.28)',
-        'stroke-width': isHighlighted ? 7.6 : 7.0,
+        stroke: 'rgba(14, 116, 144, 0.36)',
+        'stroke-width': 7.6,
         'stroke-linecap': 'round',
         'stroke-linejoin': 'round',
         'pointer-events': 'none',
       }, parent);
     }
 
-    el('path', { d, fill: 'none', stroke: 'transparent', 'stroke-width': 9 }, parent);
+    if (!isHighlighted) el('path', { d, fill: 'none', stroke: 'transparent', 'stroke-width': 9 }, parent);
     el('path', {
       d,
       fill: 'none',
@@ -1544,83 +1584,115 @@ export class BoardView {
         ? state.currentStep
         : 0;
 
-    const sigParts = [String(hlStep)];
-    const items = [];
-    this._wireById.clear();
-
-    for (let i = 0; i < wires.length; i++) {
-      const w = wires[i];
+    // Preserve distance order: inserting a shorter jumper can reroute another
+    // jumper. Recompute the paths only on topology changes, then reconcile
+    // individual nodes by ID, including any neighbours that changed lanes.
+    let changed = false;
+    let count = 0;
+    for (const w of wires) {
       if (w.enabled === false) continue;
-      const a = this.holes.get(w.from);
-      const b = this.holes.get(w.to);
-      if (!a || !b) continue;
-      this._wireById.set(w.id, w);
-      const hl = hlStep && w.step === hlStep && !w.isCustom ? 1 : 0;
-      sigParts.push(`${w.id}:${w.from}:${w.to}:${w.color || ''}:${w.arc || ''}:${w.gutter || ''}:${hl}`);
-      items.push({ w, a, b, hl, dist: Math.hypot(b.x - a.x, b.y - a.y) });
+      const old = this._wireOrder[count++];
+      if (!old || old.id !== w.id || old.from !== w.from || old.to !== w.to ||
+          old.arc !== w.arc || old.gutter !== w.gutter || old.color !== w.color) changed = true;
     }
-
-    const wiresKey = sigParts.join('|');
-    if (wiresKey === this._lastWiresKey) return;
-    this._lastWiresKey = wiresKey;
-    this._wireGeomById.clear();
-
-    const g = this._wiresLayer;
-    g.innerHTML = '';
-
-    const seamBaseX = colToX(1, 'R');
-    items.sort((p, q) => p.dist - q.dist);
-
-    const placedH = new Map();
-    const placedV = new Map();
-
-    for (let i = 0; i < items.length; i++) {
-      const { w, a, b, hl, dist } = items[i];
-      const wg = el('g', { class: 'wire-group', 'data-wire-id': w.id }, g);
-      const d = this.buildWirePathD(w, a, b, seamBaseX, placedH, placedV);
-      const style = getWireStyle(w.color);
-      const isLong = dist > 260 || Boolean(w.gutter);
-      this._wireGeomById.set(w.id, { w, a, b, d, style, isLong });
-
-      this._appendWireLayers(wg, d, a, b, style, {
-        isLong,
-        isHighlighted: false,
-        isStepHl: Boolean(hl),
-      });
+    if (changed || count !== this._wireOrder.length) {
+      this._overlayAnalysis = null;
+      this._wireById.clear();
+      this._wireOrder.length = 0;
+      const items = [];
+      for (const w of wires) {
+        if (w.enabled === false) continue;
+        const a = this.holes.get(w.from);
+        const b = this.holes.get(w.to);
+        if (!a || !b) continue;
+        this._wireById.set(w.id, w);
+        this._wireOrder.push({ id: w.id, from: w.from, to: w.to, color: w.color, arc: w.arc, gutter: w.gutter });
+        items.push({ w, a, b, dist: Math.hypot(b.x - a.x, b.y - a.y) });
+      }
+      items.sort((p, q) => p.dist - q.dist);
+      const layer = this._wiresLayer;
+      const previous = this._wireGeomById;
+      const current = new Map();
+      const placedH = new Map();
+      const placedV = new Map();
+      const seam = colToX(1, 'R');
+      for (const [id, item] of previous) {
+        if (!this._wireById.has(id)) item.node.remove();
+      }
+      let cursor = layer.firstChild;
+      for (const { w, a, b, dist } of items) {
+        const d = this.buildWirePathD(w, a, b, seam, placedH, placedV);
+        const style = getWireStyle(w.color);
+        const isLong = dist > 260 || Boolean(w.gutter);
+        let item = previous.get(w.id);
+        if (!item || item.d !== d || item.style !== style || item.isLong !== isLong) {
+          const node = el('g', { class: 'wire-group', 'data-wire-id': w.id });
+          this._appendWireLayers(node, d, a, b, style, { isLong });
+          if (item) {
+            if (cursor === item.node) cursor = node;
+            item.node.replaceWith(node);
+          }
+          item = { w, a, b, d, style, isLong, node, highlighted: false };
+        }
+        item.w = w;
+        if (cursor !== item.node) layer.insertBefore(item.node, cursor);
+        cursor = item.node.nextSibling;
+        current.set(w.id, item);
+      }
+      this._wireGeomById = current;
+    }
+    for (const item of this._wireGeomById.values()) {
+      const highlight = item.w.step === hlStep && !item.w.isCustom;
+      if (item.highlighted === highlight) continue;
+      item.highlighted = highlight;
+      if (highlight) {
+        const halo = el('path', {
+          d: item.d, fill: 'none', stroke: 'rgba(14, 116, 144, 0.28)',
+          'stroke-width': 7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+          'pointer-events': 'none',
+        });
+        item.node.prepend(halo);
+      } else item.node.firstChild.remove();
     }
   }
 
   renderComponents(components, state) {
-    const maxStep = state.maxStep || 36;
-    const hlStep =
-      state.mode === 'guide' && state.highlightCurrentStep && state.currentStep < maxStep
-        ? state.currentStep
-        : 0;
-
-    const sigParts = [String(hlStep), this.showPinLabels ? '1' : '0'];
-    for (let i = 0; i < components.length; i++) {
-      const c = components[i];
-      if (c.enabled === false) continue;
-      sigParts.push(`${c.id}:${c.from || ''}:${c.to || ''}:${c.anode || ''}:${c.cathode || ''}:${c.label || ''}:${c.value || ''}:${c.step === hlStep ? 1 : 0}`);
-    }
-    const compsKey = sigParts.join('|');
-    if (compsKey === this._lastCompsKey) return;
-    this._lastCompsKey = compsKey;
-
     const g = this._compsLayer;
-    g.innerHTML = '';
-    this.segBarEls = {};
-    this.ledEls = {};
-    this._visCache = null;
-
-    for (let i = 0; i < components.length; i++) {
-      const c = components[i];
+    const hlStep = state.mode === 'guide' && state.highlightCurrentStep &&
+      state.currentStep < (state.maxStep || 36) ? state.currentStep : 0;
+    // The component catalog has stable IDs and order. Keep the LED and segment
+    // references alive when a different chip changes or a guide step moves.
+    let cursor = g.firstChild;
+    for (const c of components) {
+      let entry = this._componentNodes.get(c.id);
+      const highlighted = c.step === hlStep;
+      const signature = [c.from, c.to, c.anode, c.cathode, c.label, c.value,
+        c.reversed, highlighted, this.showPinLabels].join('|');
+      if (entry && (c.enabled === false || entry.signature !== signature)) {
+        if (cursor === entry.node) cursor = cursor.nextSibling;
+        entry.node.remove();
+        this._componentNodes.delete(c.id);
+        delete this.segBarEls[c.id];
+        delete this.ledEls[c.id];
+        entry = null;
+        this._visCache = null;
+      }
       if (c.enabled === false) continue;
-      if (c.kind === 'ic') this.renderIC(c, g, state);
-      else if (c.kind === 'seg7') this.render7Seg(c, g, state);
-      else if (c.kind === 'resistor') this.renderResistor(c, g, state);
-      else if (c.kind === 'capacitor') this.renderCapacitor(c, g, state);
-      else if (c.kind === 'led') this.renderLED(c, g, state);
+      if (!entry) {
+        const fragment = document.createDocumentFragment();
+        if (c.kind === 'ic') this.renderIC(c, fragment, state);
+        else if (c.kind === 'seg7') this.render7Seg(c, fragment, state);
+        else if (c.kind === 'resistor') this.renderResistor(c, fragment, state);
+        else if (c.kind === 'capacitor') this.renderCapacitor(c, fragment, state);
+        else if (c.kind === 'led') this.renderLED(c, fragment, state);
+        const node = fragment.firstChild;
+        if (!node) continue;
+        g.insertBefore(node, cursor);
+        entry = { node, signature };
+        this._componentNodes.set(c.id, entry);
+        this._visCache = null;
+      }
+      cursor = entry.node.nextSibling;
     }
   }
 
@@ -1748,20 +1820,12 @@ export class BoardView {
     }
 
     if (this.showPinLabels) {
+      const pins = new NumberStrip(6.1, '#7dd3fc', 2.4, 'ic-pin-lbl');
       for (let p = 1; p <= ic.pins; p++) {
-        const pInfo = ic.pinMap[p];
-        const hole = this.holes.get(pInfo.hole);
-        const isTop = p > halfPins;
-        el('text', {
-          x: hole.x,
-          y: isTop ? yTop + 8.5 : yBot - 3,
-          'text-anchor': 'middle',
-          fill: '#7dd3fc',
-          'font-size': '6.1',
-          'font-weight': '650',
-          class: 'ic-pin-lbl',
-        }, cg).textContent = `${p}`;
+        const hole = this.holes.get(ic.pinMap[p].hole);
+        pins.add(hole.x, p > halfPins ? yTop + 8.5 : yBot - 3, p);
       }
+      pins.draw(cg);
     }
 
     cg.addEventListener('mouseenter', () => {
@@ -1975,7 +2039,7 @@ export class BoardView {
     }, cg).textContent = `${r.label}`;
 
     cg.addEventListener('mouseenter', () => {
-      const st = this._latestState || state;
+      const st = this._latestState;
       this.hoveredHoleId = r.from;
       this.hoveredNetId = st.analysis.holeNet.get(r.from);
       this.refreshNetOverlay(st.analysis);
@@ -1983,7 +2047,7 @@ export class BoardView {
       this.handlers.onHoverText(`[电阻] ${r.desc} ${hint}`);
     });
     cg.addEventListener('mouseleave', () => {
-      const st = this._latestState || state;
+      const st = this._latestState;
       this.hoveredHoleId = null;
       this.hoveredNetId = null;
       this.refreshNetOverlay(st.analysis);
@@ -2052,7 +2116,7 @@ export class BoardView {
     el('text', { x: mx, y: bodyTopY + 25.5, 'text-anchor': 'middle', fill: '#e2e8f0', 'font-size': '7', 'font-weight': '700' }, cg).textContent = c.label;
 
     cg.addEventListener('mouseenter', () => {
-      const st = this._latestState || state;
+      const st = this._latestState;
       this.hoveredHoleId = c.anode;
       this.hoveredNetId = st.analysis.holeNet.get(c.anode);
       this.refreshNetOverlay(st.analysis);
@@ -2060,7 +2124,7 @@ export class BoardView {
       this.handlers.onHoverText(`[电解电容] ${c.label}：(-)在${c.cathode}，(+)在${c.anode}${hint}`);
     });
     cg.addEventListener('mouseleave', () => {
-      const st = this._latestState || state;
+      const st = this._latestState;
       this.hoveredHoleId = null;
       this.hoveredNetId = null;
       this.refreshNetOverlay(st.analysis);
@@ -2100,7 +2164,7 @@ export class BoardView {
     this.ledEls[led.id] = { glowEl, domeEl };
 
     cg.addEventListener('mouseenter', () => {
-      const st = this._latestState || state;
+      const st = this._latestState;
       this.hoveredHoleId = led.anode;
       this.hoveredNetId = st.analysis.holeNet.get(led.anode);
       this.refreshNetOverlay(st.analysis);
@@ -2108,7 +2172,7 @@ export class BoardView {
       this.handlers.onHoverText(`[${led.name || 'LED'}] (+)在${led.anode}，(-)在${led.cathode}${hint}`);
     });
     cg.addEventListener('mouseleave', () => {
-      const st = this._latestState || state;
+      const st = this._latestState;
       this.hoveredHoleId = null;
       this.hoveredNetId = null;
       this.refreshNetOverlay(st.analysis);

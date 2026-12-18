@@ -242,6 +242,63 @@ function paintAnalogBackdrop(bctx, w, h, windowSec, cfg) {
   bctx.fillText('0.5s/div', padL + plotW * 0.45, h - 6);
 }
 
+// Build the two polylines once for both fill and stroke. Keep both sides
+// of every output edge. On the capacitor curve, each intervening sample
+// bounds the slope of the next segment, to within 0.04 device pixels.
+// A reversal always starts a new segment, even at subpixel amplitude.
+function analogLines(hist, start, xOf, yOf, dpr) {
+  const out = [];
+  const vc = [];
+  const tolerance = 0.04 / dpr;
+  let low = -Infinity;
+  let high = Infinity;
+  let x0 = xOf(hist[start].t);
+  let y0 = yOf(hist[start].vc);
+  let prevX = x0;
+  let prevY = y0;
+  let direction = 0;
+  vc.push(x0, y0);
+  for (let i = start; i < hist.length; i++) {
+    const pt = hist[i];
+    const x = xOf(pt.t);
+    if (i === start || i === hist.length - 1 ||
+        pt.vout !== hist[i - 1].vout || pt.vout !== hist[i + 1].vout) {
+      out.push(x, yOf(pt.vout));
+    }
+    if (i === start) continue;
+    const y = yOf(pt.vc);
+    const slope = (y - y0) / (x - x0);
+    if (slope < low || slope > high || (y - prevY) * direction < 0 || x <= prevX) {
+      vc.push(prevX, prevY);
+      x0 = prevX;
+      y0 = prevY;
+      low = -Infinity;
+      high = Infinity;
+    }
+    if (x > x0) {
+      low = Math.max(low, (y - y0 - tolerance) / (x - x0));
+      high = Math.min(high, (y - y0 + tolerance) / (x - x0));
+    }
+    if (y !== prevY) direction = y - prevY;
+    prevX = x;
+    prevY = y;
+  }
+  vc.push(prevX, prevY);
+  return { out, vc };
+}
+
+function fillAndTrace(ctx, line, endX, yZero) {
+  ctx.beginPath();
+  ctx.moveTo(line[0], yZero);
+  for (let i = 0; i < line.length; i += 2) ctx.lineTo(line[i], line[i + 1]);
+  ctx.lineTo(endX, yZero);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(line[0], line[1]);
+  for (let i = 2; i < line.length; i += 2) ctx.lineTo(line[i], line[i + 1]);
+}
+
 function renderAnalogScope(ctx, dims, sim, analysis, cfg) {
   const { w, h, bw, bh, dpr } = dims;
   const padL = 34;
@@ -294,36 +351,18 @@ function renderAnalogScope(ctx, dims, sim, analysis, cfg) {
 
   const tEnd = sim.simTime;
   const tStart = tEnd - windowSec;
-  const hist = sim.analogHistory;
+  const { data: hist, start } = sim.analogWindow ?? { data: sim.analogHistory, start: 0 };
 
-  if (hist.length >= 2) {
+  if (hist.length - start >= 2) {
     const tScale = plotW / windowSec;
     const tToX = (t) => padL + (t - tStart) * tScale;
     const yZero = vToY(0);
 
+    const lines = analogLines(hist, start, t => Math.max(padL, tToX(t)), vToY, dpr);
     ctx.fillStyle = hexToRgba(cfg.outColor, 0.09);
-    ctx.beginPath();
-    for (let i = 0; i < hist.length; i++) {
-      const pt = hist[i];
-      const x = Math.max(padL, tToX(pt.t));
-      const y = vToY(pt[cfg.outKey] ?? 0);
-      if (i === 0) ctx.moveTo(x, yZero);
-      ctx.lineTo(x, y);
-    }
-    ctx.lineTo(padL + plotW, yZero);
-    ctx.closePath();
-    ctx.fill();
-
+    fillAndTrace(ctx, lines.out, padL + plotW, yZero);
     ctx.strokeStyle = cfg.outColor;
     ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    for (let i = 0; i < hist.length; i++) {
-      const pt = hist[i];
-      const x = Math.max(padL, tToX(pt.t));
-      const y = vToY(pt[cfg.outKey] ?? 0);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
     ctx.stroke();
 
     if (typeof ctx.createLinearGradient === 'function') {
@@ -334,26 +373,7 @@ function renderAnalogScope(ctx, dims, sim, analysis, cfg) {
     } else {
       ctx.fillStyle = hexToRgba(cfg.vcColor, 0.1);
     }
-    ctx.beginPath();
-    for (let i = 0; i < hist.length; i++) {
-      const pt = hist[i];
-      const x = Math.max(padL, tToX(pt.t));
-      const y = vToY(pt[cfg.vcKey] ?? 0);
-      if (i === 0) ctx.moveTo(x, yZero);
-      ctx.lineTo(x, y);
-    }
-    ctx.lineTo(padL + plotW, yZero);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.beginPath();
-    for (let i = 0; i < hist.length; i++) {
-      const pt = hist[i];
-      const x = Math.max(padL, tToX(pt.t));
-      const y = vToY(pt[cfg.vcKey] ?? 0);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
+    fillAndTrace(ctx, lines.vc, padL + plotW, yZero);
     ctx.strokeStyle = hexToRgba(cfg.vcColor, 0.22);
     ctx.lineWidth = 5.0;
     ctx.stroke();
@@ -480,7 +500,7 @@ function renderLogicAnalyzer(ctx, dims, sim, analysis, activeChannelKey = null) 
   if (cachedBg) ctx.drawImage(cachedBg, 0, 0, w, h);
   else paintLogicBackdrop(ctx, w, h, windowSec);
 
-  const hist = sim.logicHistory;
+  const hist = sim.logicTrace?.() ?? sim.logicHistory;
   const lastSample = hist.length > 0 ? hist[hist.length - 1] : null;
   const firstX = lastSample ? Math.max(padL, tToX(hist[0].t)) : padL;
   const lastX = lastSample ? Math.max(padL, tToX(lastSample.t)) : padL;

@@ -412,6 +412,10 @@ export class App {
       this._jumpToPresetTime(0, 0, 0, '已置数至 00:00:00');
     });
 
+    // A paused scope still reacts to hover, resize and single steps.
+    if (this.el.scopeCanvas) {
+      new ResizeObserver(() => { this._scopeDirty = true; }).observe(this.el.scopeCanvas);
+    }
     // Logic Scope Channel Hover & Click-to-Zoom
     this.el.scopeCanvas?.addEventListener('mousemove', (ev) => {
       if (this.scopeMode !== 'logic') {
@@ -419,9 +423,12 @@ export class App {
         return;
       }
       const ch = this._pickScopeChannel(ev);
-      this.activeScopeChKey = ch ? ch.key : null;
+      const key = ch ? ch.key : null;
+      if (this.activeScopeChKey !== key) this._scopeDirty = true;
+      this.activeScopeChKey = key;
     });
     this.el.scopeCanvas?.addEventListener('mouseleave', () => {
+      if (this.activeScopeChKey !== null) this._scopeDirty = true;
       this.activeScopeChKey = null;
     });
     this.el.scopeCanvas?.addEventListener('click', (ev) => {
@@ -1096,7 +1103,7 @@ export class App {
 
     this._pushUndo(`手动插线 ${fromId} → ${toId}`);
     this.wires = candidateWires;
-    this.reanalyzeAndRender();
+    this.reanalyzeAndRender({ analysis: testAnalysis });
     this._updateAllUI();
     this.showToast(`已连线 ${fromId} ↔ ${toId}`);
   }
@@ -1243,6 +1250,7 @@ export class App {
   _updateProbeTip(holeId, info) {
     const tip = this.el.logicProbeTip;
     if (!tip) return;
+    this._probeRevision = this.sim.digitalRevision;
     tip.hidden = false;
     tip.className = `logic-probe-tip is-${info.cls}`;
     updateMarkup(tip, `<span class="probe-hole">${escapeHtml(holeId)}</span><strong class="probe-level">${escapeHtml(info.badge)}</strong><span class="probe-desc">${escapeHtml(info.summary)}</span>`);
@@ -1258,12 +1266,11 @@ export class App {
     tip.style.top = `${Math.max(54, y)}px`;
   }
 
-  reanalyzeAndRender({ resetVerify = true } = {}) {
+  reanalyzeAndRender({ resetVerify = true, analysis } = {}) {
     if (resetVerify) this.verifyResult = null;
-    this.lastAnalysis = analyzeCircuit(this.holes, this.wires, this.components, this.powerOn);
+    this.lastAnalysis = analysis ?? analyzeCircuit(this.holes, this.wires, this.components, this.powerOn);
     this.sim.propagateDigital(this.lastAnalysis, false, true);
     this._renderBoard();
-    this.boardView.updateLiveVisuals(this.sim);
   }
 
   _renderBoard() {
@@ -1280,6 +1287,7 @@ export class App {
       wiringLocked: this.wiringLocked,
       highlightCurrentStep: this.mode === 'guide',
     });
+    this.boardView.updateLiveVisuals(this.sim);
   }
 
   _startLoop() {
@@ -1295,14 +1303,26 @@ export class App {
           this.sim.step(chunk, this.lastAnalysis);
           remDt -= chunk;
         }
-        this.boardView.updateLiveVisuals(this.sim);
-
+        // Digital readouts only change on edges or an explicit edit. An open
+        // scope still needs to scroll continuously between edges.
+        const revision = this.sim.digitalRevision;
+        const changed = revision !== this._lastDrawnRevision;
+        if (changed) {
+          this._lastDrawnRevision = revision;
+          this.boardView.updateLiveVisuals(this.sim);
+        }
         this._uiTick += 1;
-        this._updateReadoutAndScope();
-        if (this.probeToolActive && this.hoverHole && !this.el.logicProbeTip.hidden && this._uiTick % 3 === 0) {
+        if (changed || (this.drawerOpen && !this.focusMode && this.activeTab === 'scope' &&
+            (!this.paused || this._scopeDirty))) {
+          this._updateReadoutAndScope();
+        }
+        if (this.probeToolActive && this.hoverHole && !this.el.logicProbeTip.hidden &&
+            this._uiTick % 3 === 0 && this._probeRevision !== revision) {
           this._updateProbeTip(this.hoverHole.id, this._describeHoleSignal(this.hoverHole.id));
         }
-        if (this.drawerOpen && !this.focusMode && this.activeTab === 'pinout' && this._uiTick % 8 === 0) {
+        if (this.drawerOpen && !this.focusMode && this.activeTab === 'pinout' &&
+            this._uiTick % 8 === 0 && this._pinRevision !== revision) {
+          this._pinRevision = revision;
           this._renderPinoutWidget();
         }
       }
@@ -1316,7 +1336,7 @@ export class App {
     this._updateWireHint();
     this._updateHud();
     this._updateReadoutAndScope();
-    this._updateDrawerContent();
+    if (this.activeTab !== 'scope') this._updateDrawerContent();
     this._updateUndoButton();
   }
 
@@ -1413,6 +1433,7 @@ export class App {
       renderScope(this.el.scopeCanvas, this.sim, a, this.scopeMode, {
         activeChannelKey: this.activeScopeChKey,
       });
+      this._scopeDirty = false;
       this._updateScopeMeta();
     }
   }
@@ -1457,13 +1478,13 @@ export class App {
 
     if (this.el.diagSummary) {
       this.el.diagSummary.className = `diag-summary status-${a.statusKind}`;
-      this.el.diagSummary.innerHTML =
+      updateMarkup(this.el.diagSummary,
         `<div class="diag-sum-badge">${escapeHtml(a.badgeText)}</div>` +
-        `<div class="diag-sum-text">${escapeHtml(a.summary)}</div>`;
+        `<div class="diag-sum-text">${escapeHtml(a.summary)}</div>`);
     }
 
     if (this.el.diagChecks) {
-      this.el.diagChecks.innerHTML = a.checks
+      updateMarkup(this.el.diagChecks, a.checks
         .map(
           (ch) => `
           <div class="diag-card state-${escapeHtml(ch.state)}">
@@ -1474,7 +1495,7 @@ export class App {
             <div class="diag-card-detail">${escapeHtml(ch.detail)}</div>
           </div>`
         )
-        .join('');
+        .join(''));
     }
 
     if (this.el.diagTheory) {
@@ -1483,14 +1504,14 @@ export class App {
       const tl = a.theory && Number.isFinite(a.theory.tL) ? `${(a.theory.tL * 1000).toFixed(0)} ms` : '--';
       const activeW = this.wires.filter((w) => w.enabled).length;
       const activeC = this.components.filter((c) => c.enabled).length;
-      this.el.diagTheory.innerHTML = `
+      updateMarkup(this.el.diagTheory, `
         <div class="theory-grid">
           <div><span>在位元件</span><strong>${activeC} / ${this.components.length}</strong></div>
           <div><span>有效导线</span><strong>${activeW}</strong></div>
           <div><span>555 理论频率</span><strong>${f}</strong></div>
           <div><span>高/低脉宽</span><strong>${th} / ${tl}</strong></div>
         </div>
-      `;
+      `);
     }
   }
 
@@ -1500,7 +1521,7 @@ export class App {
     const installed = STEPS.map(s => !missing.has(s.id) &&
       (s.id <= this.maxStep || (s.id <= this.currentStep && !this._missingThrough(s.id))));
     const count = installed.filter(Boolean).length;
-    this.el.progressLabel.innerHTML = `<strong>${count}</strong> / ${MAX_STEP} 步`;
+    updateMarkup(this.el.progressLabel, `<strong>${count}</strong> / ${MAX_STEP} 步`);
     for (const btn of this.el.guideModulePills.children) {
       const mod = MODULES[Number(btn.dataset.module) - 1];
       const active = mod.id === this.selectedModule;
@@ -1525,7 +1546,7 @@ export class App {
   _renderVerifyResult() {
     if (!this.el.guideVerifyResult) return;
     if (!this.verifyResult) {
-      this.el.guideVerifyResult.replaceChildren();
+      updateMarkup(this.el.guideVerifyResult, '');
       return;
     }
     const r = this.verifyResult;
@@ -1545,17 +1566,17 @@ export class App {
         </div>`
       )
       .join('');
-    this.el.guideVerifyResult.innerHTML = `
+    updateMarkup(this.el.guideVerifyResult, `
       <div class="verify-headline status-${escapeHtml(r.statusKind)}">${escapeHtml(r.headline)}</div>
       <div class="verify-rows">${rows}</div>
-    `;
+    `);
   }
 
   _renderObserveGuide(mod) {
     if (!this.el.guideObserveCard) return;
     const guide = MODULE_OBSERVE_GUIDES[mod.id];
     if (!guide) {
-      this.el.guideObserveCard.innerHTML = '';
+      updateMarkup(this.el.guideObserveCard, '');
       return;
     }
     const checksHtml = (guide.checks || [])
@@ -1571,7 +1592,7 @@ export class App {
       )
       .join('');
 
-    this.el.guideObserveCard.innerHTML = `
+    updateMarkup(this.el.guideObserveCard, `
       <div class="observe-head">
         <span>板块现象与排错指南</span>
         <strong>${escapeHtml(guide.subtitle)}</strong>
@@ -1582,7 +1603,7 @@ export class App {
         <ul class="guide-list">${faultsHtml}</ul>
       </details>
       ${actionsHtml ? `<div class="observe-actions">${actionsHtml}</div>` : ''}
-    `;
+    `);
   }
 
   _renderStepDetail() {
@@ -1623,7 +1644,7 @@ export class App {
           .join('')
       : '<div class="bom-empty">本步为现象调试与整板验收步骤</div>';
 
-    this.el.guideStepDetail.innerHTML = `
+    updateMarkup(this.el.guideStepDetail, `
       ${stepObj.tip ? `<div class="step-tip">提示：${escapeHtml(stepObj.tip)}</div>` : ''}
       <div class="bom-block">
         <div class="bom-title">本步器件 (${stepComps.length})</div>
@@ -1633,7 +1654,7 @@ export class App {
         <div class="bom-title">本步标准跳线 (${stepWires.length})</div>
         <div class="bom-scroll">${wireListHtml}</div>
       </div>
-    `;
+    `);
   }
 
   _renderPinoutWidget() {
